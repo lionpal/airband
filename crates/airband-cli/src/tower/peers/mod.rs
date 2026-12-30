@@ -334,6 +334,12 @@ impl Peers {
     fn look<R>(&self, f: impl FnOnce(&State) -> R) -> R {
         f(&crate::lock::held(&self.state))
     }
+    #[cfg(test)]
+    pub(super) fn set_direct_turn_for_test(&self, id: &str, active: bool) {
+        self.with(|st| {
+            if active { st.direct_turns.insert(id.to_string()); } else { st.direct_turns.remove(id); }
+        });
+    }
     fn watch(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changed.subscribe()
     }

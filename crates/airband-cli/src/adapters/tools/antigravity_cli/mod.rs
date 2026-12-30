@@ -130,11 +130,32 @@ pub(crate) fn terminal_owner(id: &str) -> Option<u32> {
     Some(pid)
 }
 
+/// Processes that acquire conversation locks transiently without owning an interactive terminal.
+#[cfg(any(windows, test))]
+fn non_terminal_args(args: &[String]) -> bool {
+    args.iter().any(|arg| matches!(arg.as_str(), "acp" | "-p" | "--print" | "remote-control") || arg.starts_with("--print="))
+}
+
+/// Whether `path` is locked by a non-terminal Antigravity process (`remote-control`, `acp`, `--print`).
+/// Those processes acquire and release presence locks transiently, so listing them as open terminals causes
+/// spurious signoffs when the lock is released between turns.
+#[cfg(windows)]
+fn non_terminal_owner(path: &Path) -> bool {
+    let Some((pid, _)) = crate::win::agy_using(path) else { return false };
+    let Some(args) = crate::win::process_args(pid) else { return false };
+    non_terminal_args(&args)
+}
+
+#[cfg(not(windows))]
+fn non_terminal_owner(_path: &Path) -> bool {
+    false
+}
+
 /// With another reader present, require independent confirmation from the
 /// process itself that it resumed this exact conversation.
 #[cfg(any(windows, test))]
 fn terminal_args(id: &str, args: &[String], shared: bool) -> bool {
-    if args.iter().any(|arg| matches!(arg.as_str(), "acp" | "-p" | "--print" | "remote-control") || arg.starts_with("--print=")) { return false; }
+    if non_terminal_args(args) { return false; }
     if !shared { return true; }
     let mut resumed = args.iter().enumerate().filter_map(|(i, arg)| {
         match arg.as_str() {
@@ -155,6 +176,13 @@ fn a_shared_presence_file_needs_the_exact_resumed_terminal() {
     assert!(accepts("", false));
     for args in ["", "--resume", "--resume two", "--resume one --resume two", "acp --resume one", "remote-control --resume one", "--print --resume one"] {
         assert!(!accepts(args, true), "{args}");
+    }
+    let non_term = |args: &str| non_terminal_args(&args.split_whitespace().map(String::from).collect::<Vec<_>>());
+    for args in ["remote-control serve", "acp --dangerously-skip-permissions", "-p hi", "--print", "--print=json"] {
+        assert!(non_term(args), "{args}");
+    }
+    for args in ["", "--resume one", "--remote-control --resume one"] {
+        assert!(!non_term(args), "{args}");
     }
 }
 
@@ -487,6 +515,9 @@ fn open() -> Option<Vec<crate::adapters::Open>> {
             Ok(_) => continue,
             // one that cannot be asked is not one that has closed: nothing is said of any this look
             Err(_) => return None,
+        }
+        if non_terminal_owner(&file) {
+            continue;
         }
         // where it works, by its own record; one not recorded there yet (a conversation that has not been
         // summed up) by the record of the latest conversation in each folder, which names it when it is that

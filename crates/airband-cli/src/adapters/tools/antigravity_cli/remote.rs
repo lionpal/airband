@@ -14,10 +14,17 @@ pub(crate) fn candidate(agent: &Agent) -> bool {
         && conversation_id(&agent.id) && agent.cwd.as_deref().is_some_and(|s| Path::new(s).is_absolute())
 }
 
-const UNAVAILABLE: &str = "the conversation could not be verified";
-const BUSY: &str = "the conversation is in use";
+pub(crate) const UNAVAILABLE: &str = "the conversation could not be verified";
+pub(crate) const BUSY: &str = "the conversation is in use";
 const CLOSED: &str = "the agent closed its connection";
 type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Status {
+    Ready,
+    Busy,
+    Unavailable,
+}
 
 /// Refuse missing, ambiguous and stale records. A hook alone is not authority
 /// to run in a folder, nor is a title a way to identify the conversation.
@@ -48,10 +55,18 @@ fn verify(root: &Path, agent: &Agent) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn available(agent: &Agent) -> bool {
+pub(crate) async fn status(agent: &Agent) -> Status {
     let root = state();
     let agent = agent.clone();
-    tokio::task::spawn_blocking(move || verify(&root, &agent)).await.is_ok_and(|r| r.is_ok())
+    match tokio::task::spawn_blocking(move || verify(&root, &agent)).await {
+        Ok(Ok(())) => Status::Ready,
+        Ok(Err(BUSY)) => Status::Busy,
+        _ => Status::Unavailable,
+    }
+}
+
+pub(crate) async fn available(agent: &Agent) -> bool {
+    status(agent).await == Status::Ready
 }
 
 struct Client<R, W> {
@@ -152,7 +167,11 @@ pub(crate) struct Loaded {
 }
 
 pub(crate) async fn load(agent: Agent) -> Result<Loaded> {
-    if !available(&agent).await { return Err(UNAVAILABLE) }
+    match status(&agent).await {
+        Status::Ready => {}
+        Status::Busy => return Err(BUSY),
+        Status::Unavailable => return Err(UNAVAILABLE),
+    }
     let guard = {
         let mut clients = crate::lock::held(&CLIENTS);
         if clients.contains(&agent.id) { return Err(BUSY) }

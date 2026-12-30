@@ -3,8 +3,7 @@ use super::*;
 use crate::adapters::tools::antigravity_cli::remote;
 
 fn direct(inner: &Inner, s: &Session) -> bool {
-    s.hooked && !s.listed && !s.archived && !inner.is_hidden(Some(&s.agent.id)) && inner.follows_tool(&s.agent.harness)
-        && remote::candidate(&s.agent) && !held::holds(inner, &s.agent.id)
+    !s.archived && !inner.is_hidden(Some(&s.agent.id)) && crate::tower::remote::candidate(inner, s)
 }
 
 /// Addressability is separate from presence. Refuse a known dead end
@@ -349,6 +348,7 @@ async fn direct_turn(app: &Arc<App>, p: &Pending, target: airband_core::agent::A
     if report(event).is_err() { log(format!("{}: could not record the end of a peer turn", short_id(id))); }
     if app.peers.look(|st| st.direct_turns.contains(id) && st.turns.get(id) == Some(&p.turn)) { complete_turn(app, id, end); }
     app.peers.with(|st| { st.direct_turns.remove(id); });
+    crate::tower::remote::wake(app, id);
 }
 
 async fn give(app: &Arc<App>, p: &Pending, how: Option<Deliver>) -> Handed {

@@ -180,6 +180,7 @@ pub(super) async fn settle_loop(app: Arc<App>) {
         tokio::time::sleep(super::tasks::every::SETTLE).await;
         hear_records(&app).await;
         held::check_holders(&app).await;
+        remote::wake_queued(&app);
         peers::settle_missing(&app, &mut missing);
         settle(&app, &mut seen).await;
         warn_quiet(&app, now_ms());

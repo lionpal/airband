@@ -157,6 +157,9 @@ fn finish_event(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) -> Res
         let (app2, agent) = (app.clone(), agent.clone());
         app.tasks.now("words that waited for an agent taken back", async move { held::pass_on(&app2, &agent).await });
     }
+    if ended.is_some() {
+        remote::wake(app, &agent);
+    }
     if let (Some(id), Some(end)) = (&ended, turn_end) {
         schedules::turn_ended(app, id, said.as_deref(), failed_why.as_deref(), cancelled);
         peers::turn_ended(app, id, end);
@@ -270,10 +273,14 @@ pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded>
         take_with_fragment(app, ev, fragment)
     }).map_err(Unrecorded::Refused)?;
     if by_hook
-        && app.read().find(&from).is_some_and(|s| !s.hooked)
+        && app.read().find(&from).is_some_and(|s| !s.hooked || (cfg!(windows) && s.listed && crate::adapters::tools::antigravity_cli::remote::candidate(&s.agent)))
         && let Some(s) = app.change().session(&from)
     {
         s.hooked = true;
+        #[cfg(windows)]
+        if crate::adapters::tools::antigravity_cli::remote::candidate(&s.agent) {
+            s.listed = false;
+        }
     }
     Ok(())
 }
