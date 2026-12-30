@@ -123,6 +123,8 @@ pub(crate) struct Harness {
     /// install` after its own line (a setting of his that keeps what he says from the phone from its sessions,
     /// say, or a version of it airband cannot follow). Nothing when all is well, or for a tool with nothing such.
     pub(crate) advice: Option<fn() -> Option<String>>,
+    /// Remove known boilerplate diagnostic warnings emitted inline by the tool before classifying or showing text.
+    pub(crate) scrub_text: Option<fn(&str) -> String>,
     /// Install or remove its terminal integration when the user installs or removes airband.
     pub(crate) terminal_plugin: Option<fn(bool) -> Result<(), String>>,
     /// What its row says that only its own code reads, by name: each tool's `Row`. A row is held to these and
@@ -146,7 +148,7 @@ pub(crate) fn terminal_access(agent: &Agent) -> Option<(&'static TerminalAccess,
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, children: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, account_resume: None, ran: None, access: None, usage: None, after_account_switch: None, usage_in_dir: None, passive_usage: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, children: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, account_resume: None, ran: None, access: None, usage: None, after_account_switch: None, usage_in_dir: None, passive_usage: None, history: None, moves: None, commands: None, mcp: None, scrub_text: None, advice: None, terminal_plugin: None, row: &[] }
     }
 }
 
@@ -387,6 +389,35 @@ pub(crate) type RecoverUpdate = fn(&str, &str, Option<&str>) -> Option<String>;
 /// How to check a preview from an older holder against the tool's own public messages.
 pub(crate) fn recover_update(name: &str) -> Option<RecoverUpdate> {
     harness(name)?.acp?.recover
+}
+
+/// Strip known tool-emitted boilerplate diagnostic warnings from an incoming event before classification or
+/// display. Returns `false` when the event carried only that warning and should be dropped.
+pub(crate) fn scrub_event(tool: &str, event: &mut Event) -> bool {
+    let Some(scrub) = harness(tool).and_then(|h| h.scrub_text) else { return true };
+    match event {
+        Event::Activity { text, .. } | Event::Notice { text, .. } => {
+            *text = scrub(text);
+            !text.is_empty()
+        }
+        Event::Said { text, .. } => {
+            *text = scrub(text);
+            if text.is_empty() {
+                *event = Event::Stopped { why: None, ended: None, failure: None, resets: None };
+            }
+            true
+        }
+        Event::Stopped { why, .. } => {
+            if let Some(text) = why {
+                *text = scrub(text);
+                if text.is_empty() {
+                    *why = None;
+                }
+            }
+            true
+        }
+        _ => true,
+    }
 }
 
 /// Some holders report a provider error as an answer, even when the turn failed.

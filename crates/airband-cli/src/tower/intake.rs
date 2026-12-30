@@ -21,6 +21,10 @@ fn take_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<Strin
         // A duplicate must not release the turn that followed it.
         return Ok(());
     }
+    // Strip known tool-emitted boilerplate warnings (e.g. local diagnostic DB locks) before failure matching or chat display.
+    if !crate::adapters::scrub_event(&ev.agent.harness, &mut ev.event) {
+        return Ok(());
+    }
     // A limit notice must not complete a teammate's task or a scheduled run as a success.
     if ev.agent.deliver == Some(Deliver::Held)
         && let Some(failure) = crate::adapters::held_failure(&ev.agent.harness, &ev.event)

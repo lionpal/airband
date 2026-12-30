@@ -454,9 +454,15 @@ fn turn_event(turn: &Value) -> Option<Event> {
     Some(match turn["status"].as_str()? {
         "inProgress" => Event::Working,
         "completed" => {
-            let said = turn["items"].as_array().into_iter().flatten().rev().filter(|item| item["type"] == "agentMessage" && !(item["delivery"] == "async" && item["questions"].as_array().is_some_and(|q| !q.is_empty()))).find_map(|item| item["text"].as_str().map(str::trim).filter(|t| !t.is_empty()));
+            let said = turn["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .rev()
+                .filter(|item| item["type"] == "agentMessage" && !(item["delivery"] == "async" && item["questions"].as_array().is_some_and(|q| !q.is_empty())))
+                .find_map(|item| item["text"].as_str().map(scrub_diagnostic_warning).filter(|t| !t.is_empty()));
             match said {
-                Some(text) => Event::Said { text: text.to_string(), kind: None, turn: Some(id.to_string()) },
+                Some(text) => Event::Said { text, kind: None, turn: Some(id.to_string()) },
                 None => Event::Stopped { why: None, ended: None, failure: None, resets: None },
             }
         }
@@ -470,10 +476,43 @@ fn turn_event(turn: &Value) -> Option<Event> {
     })
 }
 
+/// Strip Codex CLI's local SQLite diagnostic-log warning when injected inline into an agent's output stream
+/// (for example under heavy concurrent Codex load on Windows). Preserves all surrounding agent text or errors.
+fn scrub_diagnostic_warning(text: &str) -> String {
+    const PREFIXES: [&str; 2] = [
+        "Warning: Codex couldn't save diagnostic logs to its local database.",
+        "Warning: Codex couldn\u{2019}t save diagnostic logs to its local database.",
+    ];
+    let mut out = text.to_string();
+    loop {
+        let found = PREFIXES.iter().filter_map(|p| out.find(p).map(|i| (i, p.len()))).min_by_key(|(i, _)| *i);
+        let Some((start, plen)) = found else { break };
+        let tail = &out[start + plen..];
+        let end = if let Some(rel) = tail.find("for diagnostics.") {
+            start + plen + rel + "for diagnostics.".len()
+        } else if let Some(rel) = tail.find('\n') {
+            start + plen + rel
+        } else {
+            out.len()
+        };
+        let mut cut_start = start;
+        let mut cut_end = end;
+        while cut_end < out.len() && matches!(out.as_bytes()[cut_end], b' ' | b'\t' | b'\r' | b'\n') {
+            cut_end += 1;
+        }
+        while cut_start > 0 && matches!(out.as_bytes()[cut_start - 1], b' ' | b'\t') {
+            cut_start -= 1;
+        }
+        out.replace_range(cut_start..cut_end, "");
+    }
+    out.trim().to_string()
+}
+
 /// Codex can send this notice as the entire answer instead of a typed error.
 /// A discussion of limits, or a request to retry for another reason, is still an answer.
 fn failure_in_text(text: &str) -> Option<airband_core::failure::Failure> {
-    let text = text.trim();
+    let cleaned = scrub_diagnostic_warning(text);
+    let text = cleaned.trim();
     let rest = text.strip_prefix("You’ve hit your usage limit")
         .or_else(|| text.strip_prefix("You've hit your usage limit"))?;
     let rest = rest.strip_prefix('.').unwrap_or(rest).trim_start();
@@ -932,6 +971,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     commands: Some(commands::commands),
     acp: Some(&crate::adapters::Acp { prepare: Some(held_hooks::prepare), login_at_start: true, failure_in_text: Some(failure_in_text), recover: Some(held_update), leave: None, record: None, form_question: Some(form_question) }),
     mcp: Some(|| Some(home()).filter(|h| h.is_dir())),
+    scrub_text: Some(scrub_diagnostic_warning),
     advice: None,
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
@@ -958,6 +998,23 @@ mod tests {
         assert_eq!(read(Event::Stopped { why: Some(words.into()), ended: Some(TurnEnded::Failed), failure: None, resets: None }), Some(expected));
         assert_eq!(failure_in_text("You've hit your usage limit. Try again in 3 hours."), Some(Failure::UsageLimit));
         assert!(read(said(&format!("The error was: {words}"))).is_none());
+
+        // Codex's inline local-SQLite diagnostic-log warning is stripped without losing real replies or limit failures.
+        let warn = "Warning: Codex couldn't save diagnostic logs to its local database. Use /feedback with logs included before closing Codex, or run `codex doctor` for diagnostics.";
+        let warn_plain = "Warning: Codex couldn't save diagnostic logs to its local database. Use /feedback with logs included before closing Codex, or run codex doctor for diagnostics.";
+        let mut only_activity = Event::Activity { commentary: true, text: warn_plain.into() };
+        assert!(!crate::adapters::scrub_event(NAME, &mut only_activity));
+        let mut clipped_activity = Event::Activity { commentary: false, text: "Warning: Codex couldn't save diagnostic logs to its local database. Use /feedba…".into() };
+        assert!(!crate::adapters::scrub_event(NAME, &mut clipped_activity));
+        let mut glued = Event::Activity { commentary: true, text: format!("Checking the live build.{warn}") };
+        assert!(crate::adapters::scrub_event(NAME, &mut glued));
+        assert_eq!(glued, Event::Activity { commentary: true, text: "Checking the live build.".into() });
+        let mut only_said = said(warn);
+        assert!(crate::adapters::scrub_event(NAME, &mut only_said));
+        assert_eq!(only_said, Event::Stopped { why: None, ended: None, failure: None, resets: None });
+        let mut warn_plus_limit = said(&format!("{warn}\n\n{words}"));
+        assert!(crate::adapters::scrub_event(NAME, &mut warn_plus_limit));
+        assert_eq!(read(warn_plus_limit), Some(Event::Stopped { why: Some(words.into()), ended: Some(TurnEnded::Failed), failure: Some(Failure::UsageLimit), resets: Some(Resets::Said("at Dec 23rd, 2026 4:23 PM".into())) }));
         assert!(read(said("You've hit your usage limit. This is an example.")).is_none());
         assert!(read(said("Too many requests. Try again in 3 minutes.")).is_none());
         assert!(crate::adapters::held_failure("test", &said(words)).is_none());
