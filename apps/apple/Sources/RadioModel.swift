@@ -191,8 +191,10 @@ import AppKit
         if let folder = Together.folder { desk.useShared(folder: folder) }
         #if DEBUG
         // development only: `-airband.devForget YES` deletes what a trial kept in the Keychain (the pairing links
-        // and his keys) before anything is read, so a script that paired a test link leaves nothing behind
+        // and his keys) before anything is read, and leaves the demo, so a script that paired a test link leaves
+        // nothing behind
         if Dev.flag("devForget") {
+            desk.leaveDemo()
             let gone = Keychain.delete("airband.links", in: .shared) && Keychain.delete("airband.keys", in: .appOnly)
             NSLog("airband dev: the Keychain items %@", gone ? "are gone" : "could not be deleted")
         }

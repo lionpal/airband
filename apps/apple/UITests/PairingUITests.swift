@@ -203,11 +203,19 @@ final class PairingUITests: DemoTestCase {
 
     /// The first run's way in for one who has airband on a computer already.
     func testFirstRunOffersTheWayIn() {
-        app.launchArguments = ["-airband.onboarded", "NO", "-airband.devNoPush", "YES"]
+        // a new phone: nothing paired, and no demo kept from the test before, which counts as a computer
+        app.launchArguments = ["-airband.onboarded", "NO", "-airband.devNoPush", "YES", "-airband.devForget", "YES"]
         app.launch()
         let way = app.buttons["Already using airband?"]
         XCTAssert(way.waitForExistence(timeout: 30), "the first run does not offer it")
         shot("first-run")
+        // on the first screen alone
+        app.buttons["Continue"].tap()
+        XCTAssert(app.buttons["Back"].waitForExistence(timeout: 10), "Continue did not go on")
+        XCTAssert(way.waitForNonExistence(timeout: 5), "the second screen offers it too")
+        shot("first-run-second")
+        app.buttons["Back"].tap()
+        XCTAssert(way.waitForExistence(timeout: 10), "going back does not offer it again")
         way.tap()
         addUIInterruptionMonitor(withDescription: "camera") { alert in
             alert.buttons.element(boundBy: 0).tap()
