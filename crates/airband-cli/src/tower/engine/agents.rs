@@ -114,6 +114,8 @@ struct Read {
     bound: HashMap<String, String>,
     /// The Agent Builder chats that have not yet become the agent they made ([`becomes`]).
     builders: HashSet<String>,
+    /// When each Agent Builder chat was created (seconds since 1970), when recorded.
+    builders_at: HashMap<String, u64>,
     /// Open Agent Builder chats started from another chat: builder agent id -> source chat id.
     builders_from: HashMap<String, String>,
     /// The body of the version of each agent's file allowed last, by path: (digest, body).
@@ -162,11 +164,20 @@ fn read_all(store: &Store) -> Read {
     };
     let purposes = store.conn().prepare("select digest, sentence from agent_purposes").ok()
         .and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).ok().map(|rows| rows.flatten().collect())).unwrap_or_default();
-    let builders = store.conn().prepare("select agent from builders").ok()
-        .and_then(|mut q| q.query_map([], |r| r.get(0)).ok().map(|rows| rows.flatten().collect())).unwrap_or_default();
+    let (builders, builders_at) = store.conn().prepare("select agent, coalesce(created_at, 0) from builders").ok()
+        .and_then(|mut q| q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64))).ok().map(|rows| {
+            let mut set = HashSet::new();
+            let mut at = HashMap::new();
+            for (id, t) in rows.flatten() {
+                set.insert(id.clone());
+                at.insert(id, t);
+            }
+            (set, at)
+        }))
+        .unwrap_or_default();
     let builders_from = store.conn().prepare("select agent, source from builders where source is not null and source != ''").ok()
         .and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).ok().map(|rows| rows.flatten().collect())).unwrap_or_default();
-    Read { purposes, docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound, builders, builders_from, avatars, last_allowed }
+    Read { purposes, docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound, builders, builders_at, builders_from, avatars, last_allowed }
 }
 
 /// The version of an agent's file allowed last, kept here: what runs while a change to it waits on his Allow.
@@ -434,13 +445,35 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
     let cfg = app.cfg();
     let me = config::station(&cfg);
     let known: HashSet<String> = cfg.peers.iter().map(|p| p.name.clone()).chain([me.clone()]).collect();
-    let seen = app.db(read_all).await;
+    let mut seen = app.db(read_all).await;
+    let docs = seen.docs.clone();
+    // Builders explicitly named in an approved charter's `session` field belong to that charter and must never
+    // be adopted as a fallback by another `session = "keep"` charter in the same pass.
+    let mut explicit_builders: HashSet<String> = HashSet::new();
+    for doc in docs.iter().filter(|d| d.path.ends_with(".md")) {
+        let digest = memory::digest(&doc.body);
+        let body = if seen.allowed.contains_key(&(doc.path.clone(), digest)) {
+            Some(doc.body.as_str())
+        } else {
+            seen.last_allowed.get(&doc.path)
+                .filter(|(d, _)| seen.allowed.contains_key(&(doc.path.clone(), d.clone())))
+                .map(|(_, b)| b.as_str())
+        };
+        if let Some(body) = body
+            && let Ok((head, _)) = read(body)
+            && !head.paused
+            && let Some(sess) = head.session.as_deref().map(str::trim)
+            && seen.builders.contains(sess)
+        {
+            explicit_builders.insert(sess.to_string());
+        }
+    }
     let now = now_secs();
     let mut listed = Vec::new();
     let mut derived = Vec::new();
     let mut names = HashSet::new();
     let mut held = HashSet::new();
-    for doc in seen.docs.iter().filter(|d| d.path.ends_with(".md")) {
+    for doc in docs.iter().filter(|d| d.path.ends_with(".md")) {
         let digest = memory::digest(&doc.body);
         let cid = airband_core::engine::charter_id(&doc.path, &doc.body);
         let stem = doc.path.rsplit('/').next().unwrap_or(&doc.path).trim_end_matches(".md").to_string();
@@ -490,7 +523,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
                     entry.why = Some("this version of its file waits on the user's Allow".into());
                     let asks_here = list[0] == me || (!known.contains(&list[0]) && doc.by == me);
                     if asks_here {
-                        ask(app, doc, &head, &list, &digest, &seen);
+                        ask(app, doc, &head, &list, &digest, &seen, &explicit_builders);
                         entry.card = app.engine.with(|k| k.cards.get(&doc.path).filter(|(d, _)| *d == digest).map(|(_, card)| card.clone()));
                     }
                 }
@@ -541,7 +574,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
             listed.push(entry);
             continue;
         }
-        match triggers(app, doc, &cid, &head, &seen, allowed_at) {
+        match triggers(app, doc, &cid, &head, &seen, &explicit_builders, allowed_at) {
             Ok((triggers, agent)) => {
                 // the session it runs in is kept, so it is carried on once it has ended
                 if let Some(id) = &agent
@@ -553,11 +586,15 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
                 }
                 let id_key = bound_id_key(&cid, head.session.as_deref());
                 let key = bound_key(&entry.name, head.session.as_deref());
-                if let Some(a) = agent.as_deref().filter(|a| seen.bound.get(&id_key).map(String::as_str) != Some(*a) || seen.bound.get(&key).map(String::as_str) != Some(*a)) {
-                    bind_charter(app, &cid, &entry.name, head.session.as_deref(), a).await;
-                }
-                if let Some(a) = agent.as_deref().filter(|a| seen.builders.contains(*a)) {
-                    becomes(app, a, &entry.name, &id_key, head.folder.as_deref()).await;
+                if let Some(a) = agent.as_deref() {
+                    if seen.bound.get(&id_key).map(String::as_str) != Some(a) || seen.bound.get(&key).map(String::as_str) != Some(a) {
+                        bind_charter(app, &cid, &entry.name, head.session.as_deref(), a).await;
+                    }
+                    seen.bound.insert(id_key.clone(), a.to_string());
+                    seen.bound.insert(key.clone(), a.to_string());
+                    if seen.builders.remove(a) {
+                        becomes(app, a, &entry.name, &id_key, head.folder.as_deref()).await;
+                    }
                 }
                 held.insert(entry.name.clone());
                 entry.state = AgentState::Here;
@@ -614,7 +651,7 @@ fn looks_like_session_id(value: &str) -> bool {
 }
 
 /// Find the chat without attaching, renaming or moving it. Only an allowed file can do those.
-fn session_for(app: &App, cid: &str, head: &AgentHead, seen: &Read, cwd: &str) -> Result<Option<String>, String> {
+fn session_for(app: &App, cid: &str, head: &AgentHead, seen: &Read, explicit_builders: &HashSet<String>, cwd: &str, allowed_at: u64) -> Result<Option<String>, String> {
     let name = head.name.trim();
     let session = head.session.as_deref().map(str::trim).unwrap_or("keep");
     let id_keep = bound_id_key(cid, None);
@@ -625,20 +662,14 @@ fn session_for(app: &App, cid: &str, head: &AgentHead, seen: &Read, cwd: &str) -
             .get(&id_keep)
             .or_else(|| seen.bound.get(name))
             .cloned()
-            .or_else(|| matching_builder(app, &seen.builders, cwd)),
+            .or_else(|| matching_builder(app, seen, explicit_builders, cwd, name, allowed_at)),
         callsign => {
             // the session it already runs in under this charter id/name while that is on the radio (renamed since,
             // as an Agent Builder chat that became it is), else the session the file names, or, once that has ended,
             // the same session carried on: never another one this agent ran in before (under `keep`, or another name)
             let id_key = bound_id_key(cid, Some(callsign));
             let key = bound_key(name, Some(callsign));
-            let bound_lookup = || {
-                seen.bound
-                    .get(&id_key)
-                    .or_else(|| seen.bound.get(&id_keep))
-                    .or_else(|| seen.bound.get(&key))
-                    .or_else(|| seen.bound.get(name))
-            };
+            let bound_lookup = || seen.bound.get(&id_key).or_else(|| seen.bound.get(&key));
             let inner = app.read();
             let kept = bound_lookup().filter(|id| inner.find(id).is_some_and(|s| !s.archived)).cloned();
             let found = || inner.sessions.iter().find(|s| s.callsign.text() == callsign || s.agent.id.as_str() == callsign).map(|s| s.agent.id.clone());
@@ -653,11 +684,11 @@ fn session_for(app: &App, cid: &str, head: &AgentHead, seen: &Read, cwd: &str) -
     })
 }
 
-fn triggers(app: &App, doc: &airband_core::engine::Doc, cid: &str, head: &AgentHead, seen: &Read, allowed_at: u64) -> Result<(Vec<Schedule>, Option<String>), String> {
+fn triggers(app: &App, doc: &airband_core::engine::Doc, cid: &str, head: &AgentHead, seen: &Read, explicit_builders: &HashSet<String>, allowed_at: u64) -> Result<(Vec<Schedule>, Option<String>), String> {
     let cwd = folder_of(app, head.folder.as_deref())?;
     let name = head.name.trim().to_string();
     let fresh = head.session.as_deref().map(str::trim) == Some("fresh");
-    let agent = session_for(app, cid, head, seen, &cwd)?;
+    let agent = session_for(app, cid, head, seen, explicit_builders, &cwd, allowed_at)?;
     let harness = head.harness.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(usual_harness);
     let mut out = Vec::new();
     for (i, t) in triggers_of(head).iter().enumerate() {
@@ -694,17 +725,33 @@ fn triggers(app: &App, doc: &airband_core::engine::Doc, cid: &str, head: &AgentH
 }
 
 /// If a newly allowed agent file wrote `session = "keep"` (or omitted `session`) with no session bound yet,
-/// adopt an open Agent Builder chat on this computer — preferring one running in the same folder, or the sole
-/// open Agent Builder — so the builder chat still becomes the agent instead of leaving a detached chatless agent.
-fn matching_builder(app: &App, builders: &HashSet<String>, cwd: &str) -> Option<String> {
-    if builders.is_empty() {
+/// adopt an unclaimed Agent Builder chat started before (or at) that approval — preferring one in the same
+/// folder, or the sole open Agent Builder — so the builder chat still becomes the agent without letting
+/// pre-existing unbound charters hijack a newly opened builder.
+fn matching_builder(app: &App, seen: &Read, explicit_builders: &HashSet<String>, cwd: &str, name: &str, allowed_at: u64) -> Option<String> {
+    if seen.builders.is_empty() {
         return None;
     }
     let inner = app.read();
+    // If a live non-builder session already has this charter's name, never hijack an Agent Builder for it.
+    if inner.sessions.iter().any(|s| !s.archived && !seen.builders.contains(s.agent.id.as_str()) && s.callsign.text().eq_ignore_ascii_case(name)) {
+        return None;
+    }
     let same = |a: &str, b: &str| airband_io::files::real_path(Path::new(a)).ok() == airband_io::files::real_path(Path::new(b)).ok() || a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\']);
-    let live: Vec<&crate::tower::sessions::Session> = inner.sessions.iter()
-        .filter(|s| !s.archived && builders.contains(s.agent.id.as_str()))
-        .collect();
+    let eligible = |s: &&crate::tower::sessions::Session| {
+        let id = s.agent.id.as_str();
+        if s.archived || !seen.builders.contains(id) || explicit_builders.contains(id) {
+            return false;
+        }
+        if inner.defined_as.contains_key(id) || seen.bound.values().any(|bound| bound == id) {
+            return false;
+        }
+        let started = seen.builders_at.get(id).copied().filter(|&t| t > 0)
+            .or_else(|| inner.given.get(&AgentId::new(id)).map(|g| g.at / 1000))
+            .unwrap_or(0);
+        allowed_at >= started
+    };
+    let live: Vec<&crate::tower::sessions::Session> = inner.sessions.iter().filter(eligible).collect();
     let in_folder: Vec<String> = live.iter()
         .filter(|s| s.agent.cwd.as_deref().is_some_and(|dir| same(dir, cwd)))
         .map(|s| s.agent.id.clone())
@@ -725,7 +772,7 @@ fn can_deny(cfg: &config::Config, head: &AgentHead) -> bool {
     }
 }
 
-fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: &[String], digest: &str, seen: &Read) {
+fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: &[String], digest: &str, seen: &Read, explicit_builders: &HashSet<String>) {
     let now = now_secs();
     let asked = app.engine.with(|k| {
         let asked = k.asking.get(&doc.path).is_some_and(|(d, again)| d == digest && again.is_none_or(|t| now < t));
@@ -753,7 +800,7 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
             })
     } else {
         folder_of(app, head.folder.as_deref()).ok()
-            .and_then(|cwd| session_for(app, &cid, head, seen, &cwd).ok().flatten())
+            .and_then(|cwd| session_for(app, &cid, head, seen, explicit_builders, &cwd, now_secs()).ok().flatten())
             .filter(|id| seen.builders.contains(id))
     };
     let what = if before { format!("let the agent \"{name}\" run as its changed file says (until then it runs as before)") } else { format!("let a new agent, \"{name}\", run") };

@@ -1125,6 +1125,71 @@ async fn allowing_a_keep_agent_adopts_the_open_builder_chat() {
     assert_eq!(state_of(&app, "reels").await.agent.as_deref(), Some("b-keep"), "builder {callsign} became reels");
 }
 
+/// An older unbound `session = "keep"` charter approved before an Agent Builder starts must never hijack that
+/// new Agent Builder chat, and a newly approved charter naming that builder's session id cleanly takes it over.
+#[tokio::test(flavor = "multi_thread")]
+async fn older_unbound_keep_charter_cannot_hijack_a_new_agent_builder() {
+    let (app, _) = tower("builder-no-hijack", serde_json::json!({}));
+    let _seed = agent(&app, "seed");
+    let cwd = app.read().find("seed").and_then(|s| s.agent.cwd.clone()).unwrap();
+
+    // Two earlier unbound `session = "keep"` charters approved before the builder existed.
+    write(&app, "agents/dawn-harbor-art.md", &file("dawn harbor art", "keep", &format!("folder = {cwd:?}\n"), "Art work.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "dawn harbor art", AgentState::Here).await;
+
+    write(&app, "agents/tamer-character.md", &file("tamer character", "keep", &format!("folder = {cwd:?}\n"), "Character work.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "tamer character", AgentState::Here).await;
+
+    // A new Agent Builder opens later in the same folder.
+    let _builder = agent(&app, "b-new");
+    let later = (now_secs() + 60) as i64;
+    app.db(move |store| drop(store.conn().execute("insert into builders (agent, created_at) values ('b-new', ?1)", [later]))).await;
+    tick(&app).await;
+
+    assert_eq!(state_of(&app, "dawn harbor art").await.agent, None, "older charter must not hijack new builder");
+    assert_eq!(state_of(&app, "tamer character").await.agent, None, "second older charter must not hijack new builder");
+    assert_eq!(app.read().defined_as.get("b-new"), None, "builder stays unattached");
+
+    // When the builder writes the coordinator charter with its own session id and the user approves it,
+    // the builder cleanly becomes the coordinator.
+    write(&app, "agents/tamer-coordinator.md", &file("tamer coordinator", "b-new", &format!("folder = {cwd:?}\n"), "Coordinate work.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "tamer coordinator", AgentState::Here).await;
+    until(|| app.read().find("b-new").map(|s| s.callsign.text()).filter(|c| c.ends_with("tamer coordinator"))).await;
+    assert_eq!(state_of(&app, "tamer coordinator").await.agent.as_deref(), Some("b-new"));
+    assert_eq!(app.read().defined_as.get("b-new").map(String::as_str), Some("tamer coordinator"));
+}
+
+/// Two newly approved `session = "keep"` charters in the same pass cannot both claim the same Agent Builder.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_keep_charters_cannot_both_claim_the_same_agent_builder() {
+    let (app, _) = tower("builder-single-claim", serde_json::json!({}));
+    let _b = agent(&app, "b-one");
+    let cwd = app.read().find("b-one").and_then(|s| s.agent.cwd.clone()).unwrap();
+    app.db(|store| drop(store.conn().execute("insert into builders (agent, created_at) values ('b-one', 1)", []))).await;
+
+    write(&app, "agents/alpha.md", &file("alpha", "keep", &format!("folder = {cwd:?}\n"), "Alpha work.")).await;
+    write(&app, "agents/beta.md", &file("beta", "keep", &format!("folder = {cwd:?}\n"), "Beta work.")).await;
+    // Approve both before the next settle runs.
+    let now = now_secs() as i64;
+    app.db(move |store| {
+        let db = store.conn();
+        let rows: Vec<(String, String)> = db.prepare("select path, body from memory where path like 'agents/%'").unwrap()
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap().flatten().collect();
+        for (path, body) in rows {
+            let digest = memory::digest(&body);
+            db.execute("insert or replace into allowed (path, digest, at, by, refused) values (?1, ?2, ?3, 'test', 0)", rusqlite::params![path, digest, now]).unwrap();
+        }
+    }).await;
+    tick(&app).await;
+    let alpha = state_of(&app, "alpha").await.agent;
+    let beta = state_of(&app, "beta").await.agent;
+    assert_eq!(alpha.as_deref(), Some("b-one"));
+    assert_eq!(beta, None, "second charter must not also bind to the already-claimed builder");
+}
+
 /// His picture for an agent: a JPEG, kept in its folder in memory, listed by version, given back whole, and passed
 /// to another computer byte for byte with the rest of memory. Anything else is refused, and none takes it away.
 #[tokio::test(flavor = "multi_thread")]

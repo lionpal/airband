@@ -312,7 +312,8 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
                     inner.tell();
                 }
                 let src = source_id;
-                app.db(move |store| drop(store.conn().execute("insert or replace into builders (agent, source) values (?1, ?2)", rusqlite::params![id, src]))).await;
+                let created_at = now_secs() as i64;
+                app.db(move |store| drop(store.conn().execute("insert or replace into builders (agent, source, created_at) values (?1, ?2, ?3)", rusqlite::params![id, src, created_at]))).await;
             }
             reply
         }

@@ -291,7 +291,7 @@ impl Store {
         .map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         // a file an older build made has the columns added since
         // (an added column keeps the version: an older build reads past it)
-        for (table, column, decl) in [("receipts", "intended", "text"), ("deliveries", "agent", "text"), ("receipts", "trail", "text"), ("memory", "binary", "integer default 0"), ("bus", "author", "text"), ("builders", "source", "text")] {
+        for (table, column, decl) in [("receipts", "intended", "text"), ("deliveries", "agent", "text"), ("receipts", "trail", "text"), ("memory", "binary", "integer default 0"), ("bus", "author", "text"), ("builders", "source", "text"), ("builders", "created_at", "integer default 0")] {
             Store::add_column(&db, table, column, decl).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         }
         // every column of `messages` that can be added later, from the one list the table is made, written and read
