@@ -330,6 +330,9 @@ async fn a_secret_goes_once_he_allows_it_kept_only_for_its_owner_and_his_approva
         assert_eq!(rules.len(), 1, "{said}");
         assert!(rules[0].contains("(F)") && !rules[0].contains("(I)") && !said.contains("SYSTEM") && !said.contains("Administrators"), "{said}");
     }
+    // the other tower has the words a moment before it says they were taken, and until then this one calls them queued
+    let became = t2.mac.peers.look(|st| st.aliases.get(&t.id).cloned()).unwrap();
+    until(|| t2.mac.peers.look(|st| st.outbound.get(&became).is_some_and(|o| o.note.waiting.is_none()))).await;
     // the id the agent was given is the task it became
     let view = outbound::view(&t2.mac, &t.id, 0).await.unwrap();
     assert!(!view.state.ended() && view.note.refused.is_none() && view.note.waiting.is_none() && view.id != t.id, "{view:?}");
