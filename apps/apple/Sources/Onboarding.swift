@@ -135,8 +135,9 @@ struct OnboardingView: View {
             // Return goes on, unless a field has it; on the last screen the link is pasted as anywhere: ⌘V
             .keyboardShortcut(run.go == .scan ? KeyboardShortcut("v") : editing ? nil : KeyboardShortcut.defaultAction)
             #endif
-            // he has airband on another device already: it adds this one, and only what is this device's own is chosen
-            if case .tools = run.page {
+            // on the first screen, whichever that is: he has airband on another device already, which adds this one, and
+            // only what is this device's own is chosen
+            if run.at == 0 && !model.paired {
                 Button {
                     #if os(iOS)
                     scanning = true
