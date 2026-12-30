@@ -367,7 +367,7 @@ pub(crate) fn heard(agent: &Agent) -> crate::adapters::Heard {
     let written = crate::adapters::written(&main);
     let tail = tail_of(agent, LATELY_READ);
     let (written, calling) = tail.as_deref().map_or((written, false), |tail| activity_in(tail, written));
-    crate::adapters::Heard { written, helpers, calling }
+    crate::adapters::Heard { written, helpers, calling, doing: None }
 }
 
 /// An older tower used the file time as evidence of work. Claude rewrites
@@ -812,7 +812,7 @@ mod tests {
         at(&main, 1_000);
         let meta = serde_json::Map::from_iter([("transcript".to_string(), Value::String(main.display().to_string()))]);
         let agent = Agent { meta, ..crate::adapters::agent_with("s1", HARNESS) };
-        assert_eq!(heard(&agent), crate::adapters::Heard { written: Some(1_000_000), helpers: None, calling: true });
+        assert_eq!(heard(&agent), crate::adapters::Heard { written: Some(1_000_000), helpers: None, calling: true, doing: None });
         for (name, secs) in [("agent-a1.jsonl", 2_000), ("agent-a2.jsonl", 3_000)] {
             let sub = dir.join("s1/subagents").join(name);
             std::fs::write(&sub, "").unwrap();

@@ -223,7 +223,7 @@ pub(super) fn warn_quiet(app: &Arc<App>, now: u64) {
         inner.tell();
     }
     let quiet: Vec<_> = inner.sessions.iter().filter(|s| {
-        !s.archived && !inner.is_hidden(Some(&s.agent.id)) && inner.quiet_turn(s, &open, now)
+        !s.archived && !inner.is_hidden(Some(&s.agent.id)) && !s.calling && inner.quiet_turn(s, &open, now)
             && !inner.log.iter().rev().any(|e| e.notice && e.agent.as_deref() == Some(&s.agent.id)
                 && e.at >= s.active_at.max(s.helper_at) && (e.full == QUIET_TURN || e.full == PREVIOUS_ANSWER))
     }).map(|s| s.agent.id.clone()).collect();
@@ -238,14 +238,33 @@ pub(super) fn warn_quiet(app: &Arc<App>, now: u64) {
 /// What the record of each agent that could be at work says of whether it is doing anything: when it and its
 /// helpers' records were last written, and whether a tool call in it is open ([`crate::adapters::heard`]).
 pub(super) async fn hear_records(app: &Arc<App>) {
-    let looked_at: Vec<agent::Agent> = app.read().sessions.iter().filter(|s| !s.waiting || s.helpers > 0).map(|s| s.agent.clone()).collect();
+    let looked_at: Vec<agent::Agent> = {
+        let inner = app.read();
+        inner.sessions.iter().filter(|s| !s.waiting || s.helpers > 0).map(|s| {
+            let mut a = s.agent.clone();
+            if !a.meta.contains_key("transcript") && !a.meta.contains_key("session")
+                && let Some(native) = inner.held.iter().find(|k| k.id == s.agent.id).and_then(|k| k.session.as_deref())
+            {
+                a.meta.insert("session".into(), serde_json::Value::String(native.to_string()));
+            }
+            a
+        }).collect()
+    };
     let read = tokio::task::spawn_blocking(move || looked_at.into_iter().map(|a| (crate::adapters::heard(&a), a.id, a.pid)).collect::<Vec<_>>()).await.unwrap_or_default();
     let mut inner = app.change();
+    let mut changed = false;
     for (heard, id, pid) in read {
         let Some(s) = inner.session(&id).filter(|s| s.agent.pid == pid) else { continue };
         s.active_at = s.active_at.max(heard.written.unwrap_or_default()).max(heard.helpers.unwrap_or_default());
         s.helper_at = s.helper_at.max(heard.helpers.unwrap_or_default());
         s.calling = heard.calling;
+        if !s.waiting && let Some(doing) = heard.doing && s.doing.as_deref() != Some(doing.as_str()) {
+            s.doing = Some(doing);
+            changed = true;
+        }
+    }
+    if changed {
+        inner.tell();
     }
 }
 
@@ -653,6 +672,28 @@ mod tests {
         app.change().session("h").unwrap().calling = false;
         intake::take(&app, ev(&agent, Event::Activity { commentary: false, text: "Testing".into() })).unwrap();
         assert_eq!(roster(), AgentState::Working);
+    }
+
+    #[tokio::test]
+    async fn an_open_tool_call_or_sleep_suppresses_the_quiet_turn_alarm() {
+        let app = crate::tower::http::tests::app("quiet-calling");
+        let agent = agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(agent::Deliver::Held), ..crate::adapters::agent_with("h", "claude-code") };
+        intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
+        intake::take(&app, ev(&agent, Event::Working)).unwrap();
+        let now = now_ms();
+        {
+            let mut inner = app.change();
+            let s = inner.session("h").unwrap();
+            s.active_at = now - 2 * 60 * MINUTE;
+            s.calling = true;
+        }
+        let count = || app.read().log.iter().filter(|e| e.notice && e.full == QUIET_TURN).count();
+        warn_quiet(&app, now);
+        assert_eq!(count(), 0);
+        // Once the call is no longer open (e.g. overdue sleep or stalled turn), the alarm fires.
+        app.change().session("h").unwrap().calling = false;
+        warn_quiet(&app, now);
+        assert_eq!(count(), 1);
     }
 
     /// A turn the tower runs itself is going until it says it is over, however quiet it is.

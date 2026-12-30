@@ -21,11 +21,11 @@ struct OnboardingView: View {
     /// A Mac shows the code for his phone to scan, in place of the first run's screens (`haveComputer`). Opened by
     /// `-airband.devJoin joiner-showing` too, for a screenshot.
     @State private var joining = Dev.text("devJoin") == "joiner-showing"
+    /// Which command was copied a moment ago.
+    @State private var copiedCommand: String?
     #if os(macOS)
     /// A field on the page has the keys: Return is the field's, not Continue's.
     @State private var editing = false
-    /// The address was copied a moment ago.
-    @State private var copied = false
     #endif
 
     /// Where he is, as the core says: nothing until it has opened the first run.
@@ -105,7 +105,7 @@ struct OnboardingView: View {
                         label(job.label)
                         ChoicePicker(job: job, mode: .onboarding).id(run.at)
                     case .computer:
-                        computer
+                        computer(run.computer)
                     }
                 }
                 .padding(.bottom, 16)
@@ -182,35 +182,50 @@ struct OnboardingView: View {
     }
 
     /// The last step: put airband on his computer, then scan the code it shows.
-    private var computer: some View {
+    private func computer(_ setup: ComputerSetup) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             headline("Last, your computer.")
-            Text("On the computer where your agents work, open").font(.system(size: 16)).foregroundStyle(Palette.soft)
+            Text(setup.open).font(.system(size: 16)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 14) {
-                Text("airband.dev").font(.system(size: 26, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.signal).textSelection(.enabled)
+                commandBlock(label: setup.commandLabel, command: setup.command)
                 #if os(iOS)
-                ShareLink(item: URL(string: "https://airband.dev")!) { tile("Send to your computer") }.buttonStyle(.plain)
-                #else
-                // this may be that computer: open it here, or copy it for another
                 HStack(spacing: 10) {
+                    Button { copyCommand(setup.command) } label: {
+                        tile(copiedCommand == setup.command ? "Copied" : "Copy")
+                    }
+                    .buttonStyle(.plain)
+                    ShareLink(item: setup.command) { tile("Send to your computer") }.buttonStyle(.plain)
+                }
+                #else
+                // this may be that computer: copy the command for Terminal, or open airband.dev
+                HStack(spacing: 10) {
+                    Button { copyCommand(setup.command) } label: {
+                        tile(copiedCommand == setup.command ? said.copied : said.copy)
+                    }
+                    .buttonStyle(.plain)
                     Link(destination: URL(string: "https://airband.dev")!) { tile("Open airband.dev") }.buttonStyle(.plain)
-                    Button {
-                        UIPasteboard.general.string = "https://airband.dev"
-                        copied = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-                    } label: { tile(copied ? said.copied : "Copy") }.buttonStyle(.plain)
                 }
                 #endif
+                Rectangle().fill(Palette.raised).frame(height: 1)
+                HStack(alignment: .center, spacing: 10) {
+                    commandBlock(label: setup.altCommandLabel, command: setup.altCommand)
+                    Button { copyCommand(setup.altCommand) } label: {
+                        Text(copiedCommand == setup.altCommand ? "Copied" : "Copy")
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
+                            .padding(.horizontal, 12).frame(minHeight: 34)
+                            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .padding(16).background(Palette.card, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.raised, lineWidth: 1))
-            #if os(iOS)
-            Text("It shows how to install airband on that computer, then a code to scan.").font(.system(size: 15)).foregroundStyle(Palette.soft)
-            #else
-            Text("It shows how to install airband on that computer, then a link to paste here.").font(.system(size: 15)).foregroundStyle(Palette.soft)
-            if let here = said.computerHere { Text(here).font(.system(size: 15)).foregroundStyle(Palette.soft) }
-            #endif
+            Text(setup.then).font(.system(size: 15)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
+            if let note = setup.toolNote {
+                Text(note).font(.system(size: 14)).foregroundStyle(Palette.quiet).fixedSize(horizontal: false, vertical: true)
+            }
             #if os(macOS)
+            if let here = said.computerHere { Text(here).font(.system(size: 15)).foregroundStyle(Palette.soft) }
             // beside the link to paste: the code his phone scans, for one who has airband there already
             JoinShow(role: .joiner, compact: true)
                 .padding(16).background(Palette.card, in: RoundedRectangle(cornerRadius: 16))
@@ -219,6 +234,23 @@ struct OnboardingView: View {
             // for someone with no computer to pair yet
             Button(Words.tryDemo) { model.tryDemo() }
                 .font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.quiet).buttonStyle(.plain)
+        }
+    }
+
+    private func commandBlock(label: String, command: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet)
+            Text(command).font(.system(size: 14, weight: .medium, design: .monospaced)).foregroundStyle(Palette.signal)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func copyCommand(_ command: String) {
+        UIPasteboard.general.string = command
+        copiedCommand = command
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if copiedCommand == command { copiedCommand = nil }
         }
     }
     #if os(macOS)

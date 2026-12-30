@@ -634,6 +634,48 @@ fn activity(said: &mut Words, title: Option<&str>) -> Option<Event> {
     shows_what_it_does(title).then(|| Event::Activity { text: airband_core::prose::clip(title, crate::tower::DOING_LONGEST), commentary: false })
 }
 
+/// Turn an ACP `tool_call` update into an activity event, surfacing intentional sleep durations cleanly.
+fn tool_call_activity(said: &mut Words, update: &Value) -> Option<Event> {
+    if let Some(text) = said.step() {
+        return Some(Event::Activity { text, commentary: true });
+    }
+    if let Some(label) = sleep_tool_label(update) {
+        return Some(Event::Activity { text: label, commentary: false });
+    }
+    activity(said, update["title"].as_str())
+}
+
+fn sleep_tool_label(update: &Value) -> Option<String> {
+    let name = update["name"].as_str().or_else(|| update["title"].as_str()).unwrap_or("").trim();
+    let lower = name.to_ascii_lowercase();
+    let input = update.get("rawInput").or_else(|| update.get("input"));
+    let duration_ms = input.and_then(|v| v.get("duration_ms").and_then(Value::as_u64));
+    let is_sleep = lower == "clock.sleep" || lower.ends_with(".sleep") || (lower == "sleep" && duration_ms.is_some());
+    if !is_sleep {
+        return None;
+    }
+    Some(match duration_ms {
+        Some(ms) => format!("Sleeping {}", format_sleep_ms(ms)),
+        None => "Sleeping".into(),
+    })
+}
+
+fn format_sleep_ms(ms: u64) -> String {
+    if ms >= 3_600_000 {
+        let tenths = (ms + 180_000) / 360_000;
+        if tenths.is_multiple_of(10) {
+            format!("{}h", tenths / 10)
+        } else {
+            format!("{}.{}h", tenths / 10, tenths % 10)
+        }
+    } else if ms >= 60_000 {
+        let mins = (ms + 30_000) / 60_000;
+        if mins >= 60 { "1h".into() } else { format!("{mins}m") }
+    } else {
+        format!("{}s", ((ms + 500) / 1000).max(1))
+    }
+}
+
 /// Whether a step's title says what the agent is doing in words he could follow: not empty, not a command line
 /// as its shell runs it (a program's path, or the line quoted whole), and not its tool's own reviewer of its
 /// commands at work (Codex's "Guardian Review").
@@ -939,7 +981,7 @@ fn on_update(update: &Value, said: &mut Words, me: &Agent) {
             Err(_) => {}
         },
         Some("tool_call") => {
-            if let Some(step) = activity(said, update["title"].as_str()) {
+            if let Some(step) = tool_call_activity(said, update) {
                 post(me, step);
             }
         }
@@ -1498,6 +1540,15 @@ mod tests {
         said.push("I found the cause.\n\n Fixing the parser now. ");
         assert_eq!(said.step().as_deref(), Some("I found the cause.\n\n Fixing the parser now."));
         assert_eq!(said.step(), None, "nothing new written: no note");
+    }
+
+    #[test]
+    fn a_sleep_tool_call_reports_its_duration() {
+        let mut said = Words::default();
+        let update = json!({ "sessionUpdate": "tool_call", "title": "clock.sleep", "rawInput": { "duration_ms": 31_600_000 } });
+        assert_eq!(tool_call_activity(&mut said, &update), Some(Event::Activity { text: "Sleeping 8.8h".into(), commentary: false }));
+        let short = json!({ "sessionUpdate": "tool_call", "name": "sleep", "rawInput": { "duration_ms": 14_400_000 } });
+        assert_eq!(tool_call_activity(&mut said, &short), Some(Event::Activity { text: "Sleeping 4h".into(), commentary: false }));
     }
 
     #[test]

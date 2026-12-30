@@ -288,6 +288,9 @@ impl Inner {
         if e.aloud.unheard() {
             self.set_aloud(message, Aloud::dropped(Dropped::Dismissed));
         }
+        for c in self.calls.values_mut() {
+            c.clear_launch_question(message);
+        }
         self.touch(message);
         true
     }
@@ -640,6 +643,12 @@ impl Inner {
             .map(|(_, (id, _, _))| id.to_string())
             .collect();
         open.extend(permits);
+        // Launch follow-up questions put by airband itself stay open until answered or dismissed.
+        for q in self.open_launch_questions() {
+            if self.log.iter().any(|e| e.id == q && e.held != Some(Held::Dismissed)) {
+                open.insert(q);
+            }
+        }
         open
     }
     /// The last thing an agent said that was worth his attention.
