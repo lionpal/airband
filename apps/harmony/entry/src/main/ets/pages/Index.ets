@@ -56,6 +56,13 @@ struct Index {
       return true;
     }
     const v = this.radio.view;
+    // setting up: back a screen, as its own Back; on the first, out of the app
+    if (v !== null && !this.radio.onboarded && this.radio.join === null && v.settings !== null &&
+      v.settings.firstRun !== null && v.settings.firstRun.back) {
+      this.radio.desk.firstRunBack();
+      this.radio.refresh();
+      return true;
+    }
     if (v !== null && v.agentsOpen) {
       this.radio.showAgents(false);
       return true;
