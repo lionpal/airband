@@ -59,9 +59,10 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     };
     // starting a new agent comes next: it is addressed to the tower, not to anyone on the radio
     // A message addressed by id (or directly replying to an agent's message) goes to that agent or comes back
-    // undelivered. It never needs the folder list for a possible new agent.
-    let projects = if (said.to.is_empty() && said.re.is_none()) || matches!(said.act, Some(Act::Launch(_))) { app.launchable() } else { Vec::new() };
-    if let Some(reply) = new_agent(app, radio, text, said, &files, &projects).await {
+    // undelivered. It never needs the folder list for a possible new agent — except when answering a launch
+    // follow-up question card (which carries its question id in `re`).
+    let projects = if (said.to.is_empty() && said.re.is_none()) || matches!(said.act, Some(Act::Launch(_))) || app.read().has_launch_question_for(said) { app.launchable() } else { Vec::new() };
+    if let Some(reply) = new_agent(app, radio, text, said, &files, &shown_files, &projects).await {
         return reply;
     }
     let control = match said.act {
@@ -69,7 +70,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
         _ => None,
     };
     let prepared = began.elapsed();
-    let mut to = match addressed(app, radio, text, said, control, files, &projects).await {
+    let mut to = match addressed(app, radio, text, said, control, files, &shown_files, &projects).await {
         Ok(to) => to,
         Err(reply) => return reply,
     };
@@ -146,7 +147,7 @@ pub(in crate::tower) async fn your_calls(app: &Arc<App>) {
     let waiting: Vec<String> = {
         let inner = app.read();
         let open = inner.open_ids();
-        inner.log.iter().filter(|e| open.contains(&e.id) && !e.his && e.leave.is_none() && e.note.is_none() && e.secret_send.is_none()).map(|e| e.id.clone()).collect()
+        inner.log.iter().filter(|e| open.contains(&e.id) && !e.his && e.agent.is_some() && e.leave.is_none() && e.note.is_none() && e.secret_send.is_none()).map(|e| e.id.clone()).collect()
     };
     for entry in waiting {
         // once each: an answer that did not close it (its agent gone) is not given again and again
@@ -295,30 +296,69 @@ fn answers_its_own_session(app: &Arc<App>, re: Option<&str>) -> bool {
 const GO_AHEAD: &str = "Yes, go ahead.";
 const DO_NOT: &str = "No, don't do that.";
 
-/// A new agent: the answer to "Which project?" asked about an idea just now, or one asked for from a radio's own
-/// screen, which names its team by id and needs no reading. `None` when this is not about a new agent.
-async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance, files: &str, projects: &[Place]) -> Option<Reply> {
-    // Words of his own that answer the question by its id take the idea, and a model says with which project;
-    // when they name none, the idea is let go. Words that answer nothing, or that came with a choice of his own
-    // (a control, agents he picked), leave it held. So does a model that could not say: he is told, and can
-    // answer again.
-    // It is read here and let go only once his answer is settled, so nothing that fails on the way loses it.
-    let held_idea = (said.act.is_none() && said.to.is_empty()).then(|| app.change().call(radio).unplaced_for(said.answers.as_ref().map(airband_core::ids::QuestionId::as_str))).flatten();
+/// A new agent: the answer to a launch follow-up question ("Which project?", "What should I call the new
+/// project?", "Which should start it?", "What should it do?") asked about an idea just now, or one asked for
+/// from a radio's own screen, which names its team by id and needs no reading. `None` when this is not about a
+/// new agent.
+async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance, files: &str, shown_files: &crate::tower::attachments::Described, projects: &[Place]) -> Option<Reply> {
+    let from_chat = || FromChat {
+        id: said.id.as_str(),
+        scope: said.scope.as_deref(),
+        pictures: shown_files.pictures.clone(),
+        files: shown_files.files.clone(),
+    };
+    let answers = said.answers.as_ref().map(airband_core::ids::QuestionId::as_str);
+    let re = said.re.as_deref();
+    // "Your call" on a launch question card: keep the question open instead of leaking the words to an agent.
+    if said.act == Some(Act::YourCall) && said.to.is_empty() && app.read().has_launch_question_for(said) {
+        return Some(Reply { say: "Pick one of the choices to start it.".into(), listen: true, question: answers.or(re).map(airband_core::ids::QuestionId::new), ..Reply::default() });
+    }
+    let answers_launch = said.to.is_empty() && matches!(said.act, None | Some(Act::Option { .. }));
+    // Answer to "What should it do?": his words become the task and `start` picks up from there.
+    let untasked = answers_launch.then(|| app.read().untasked_for_any(radio, answers, re)).flatten();
+    if let Some(Unplaced { question, mut idea }) = untasked {
+        let task = format!("{}{files}", text.trim());
+        if task.is_empty() {
+            return Some(Reply { say: launch::what_to_do(idea.project.as_ref().map(|p| p.name.as_str())), listen: true, question: Some(question), ..Reply::default() });
+        }
+        idea.task = task;
+        {
+            let mut inner = app.change();
+            inner.resolve_untasked_any(&question);
+            inner.tell();
+        }
+        return Some(start(app, radio, text, idea, projects, Some(from_chat())).await);
+    }
+    // Words of his own (or an option tap on the question card) that answer "Which project?" by its id take the
+    // idea; exact project name matches settle in 0 ms without a model, and anything else goes to the model.
+    let held_idea = answers_launch.then(|| app.read().unplaced_for_any(radio, answers, re)).flatten();
     if let Some(Unplaced { question, idea }) = held_idea {
-        match named_project(app, &idea.task, text, projects).await {
+        let picked = match projects.iter().find(|p| p.name.eq_ignore_ascii_case(text.trim())).cloned() {
+            Some(place) => Ok(Some(place)),
+            None => named_project(app, &idea.task, text, projects).await,
+        };
+        match picked {
             Ok(Some(place)) => {
                 log(format!("← radio: {} characters → launch", text.chars().count()));
-                // the idea is let go only once an agent has started with it: a launch that refuses leaves it
-                // waiting, and he can answer again
-                return Some(match launch(app, &place, &idea).await {
-                    Ok(reply) => {
-                        app.change().call(radio).resolve_unplaced(&question);
-                        reply
+                // Advance through `start` so an ambiguous launcher asks "Which should start it?" instead of failing.
+                let reply = start(app, radio, text, Idea { project: Some(place.clone()), ..idea }, projects, Some(from_chat())).await;
+                let launched = matches!(reply.effect.as_deref(), Some(Effect::Launching(_)));
+                if launched || reply.question.is_some() {
+                    if launched {
+                        record_chat_answer(app, text, from_chat(), Some(&place));
                     }
-                    Err(refused) => Reply { listen: true, question: Some(question.clone()), ..refused },
-                });
+                    let mut inner = app.change();
+                    inner.resolve_unplaced_any(&question);
+                    inner.tell();
+                    return Some(if launched { Reply { came: airband_core::radio::Came::Done, ..reply } } else { reply });
+                }
+                return Some(Reply { listen: true, question: Some(question.clone()), ..reply });
             }
-            Ok(None) => app.change().call(radio).resolve_unplaced(&question),
+            Ok(None) => {
+                let mut inner = app.change();
+                inner.resolve_unplaced_any(&question);
+                inner.tell();
+            }
             Err(why) => {
                 log(format!("which project he named could not be read: {why}"));
                 return Some(Reply { say: Say::Unread(Waiting::Project).said(), listen: true, question: Some(question.clone()), ..Reply::default() });
@@ -327,44 +367,66 @@ async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
     }
     // the answer to "What should I call the new project?", the same way: the project is made with the name it
     // gives, and the agent started there
-    let unnamed = (said.act.is_none() && said.to.is_empty()).then(|| app.change().call(radio).unnamed_for(said.answers.as_ref().map(airband_core::ids::QuestionId::as_str))).flatten();
+    let unnamed = answers_launch.then(|| app.read().unnamed_for_any(radio, answers, re)).flatten();
     if let Some(Unplaced { question, idea }) = unnamed {
         match named_new_project(app, &idea.task, text).await {
             Ok(Some(name)) => {
-                let reply = start(app, radio, text, Idea { name: Some(name), ..idea }, projects).await;
+                let reply = start(app, radio, text, Idea { name: Some(name), ..idea }, projects, Some(from_chat())).await;
                 // let go once something came of it; a folder that could not be made leaves it waiting
                 if reply.effect.is_some() || reply.question.is_some() {
-                    app.change().call(radio).resolve_unnamed(&question);
+                    let mut inner = app.change();
+                    inner.resolve_unnamed_any(&question);
+                    inner.tell();
                     return Some(reply);
                 }
                 return Some(Reply { listen: true, question: Some(question.clone()), ..reply });
             }
-            Ok(None) => app.change().call(radio).resolve_unnamed(&question),
+            Ok(None) => {
+                let mut inner = app.change();
+                inner.resolve_unnamed_any(&question);
+                inner.tell();
+            }
             Err(why) => {
                 log(format!("the name he gave could not be read: {why}"));
                 return Some(Reply { say: Say::Unread(Waiting::Name).said(), listen: true, question: Some(question.clone()), ..Reply::default() });
             }
         }
     }
-    // the answer to "Which should start it?", the same way
-    let unstarted = (said.act.is_none() && said.to.is_empty()).then(|| app.change().call(radio).unstarted_for(said.answers.as_ref().map(airband_core::ids::QuestionId::as_str))).flatten();
+    // the answer to "Which should start it?", the same way (tapping a choice button or naming one settles in 0 ms)
+    let unstarted = answers_launch.then(|| app.read().unstarted_for_any(radio, answers, re)).flatten();
     if let Some(Unstarted { question, asked, place, idea, among }) = unstarted {
-        match named_launcher(app, &asked, text, &among).await {
+        let direct = match said.act {
+            Some(Act::Option { index }) => among.get(index as usize).filter(|(_, n)| text.trim().is_empty() || n.eq_ignore_ascii_case(text.trim())).map(|(id, _)| id.clone()),
+            _ => None,
+        }
+        .or_else(|| among.iter().find(|(_, n)| n.eq_ignore_ascii_case(text.trim())).map(|(id, _)| id.clone()));
+        let picked = match direct {
+            Some(chosen) => Ok(Some(chosen)),
+            None => named_launcher(app, &asked, text, &among).await,
+        };
+        match picked {
             Ok(Some(chosen)) => {
                 log(format!("← radio: {} characters → launch by {chosen}", text.chars().count()));
                 // what he chose is his usual from now on, kept in this computer's settings: he is asked once
                 if let Err(why) = app.settings.change(|cfg| cfg.launcher = Some(chosen.clone())) {
                     log(format!("his usual launcher could not be kept: {why}"));
                 }
+                record_chat_answer(app, text, from_chat(), Some(&place));
                 return Some(match launch::launch_by(app, &place, &idea, Some(&chosen), launch::LaunchSource::User).await {
                     Ok(reply) => {
-                        app.change().call(radio).resolve_unstarted(&question);
-                        reply
+                        let mut inner = app.change();
+                        inner.resolve_unstarted_any(&question);
+                        inner.tell();
+                        Reply { came: airband_core::radio::Came::Done, ..reply }
                     }
                     Err(refused) => Reply { listen: true, question: Some(question.clone()), ..refused },
                 });
             }
-            Ok(None) => app.change().call(radio).resolve_unstarted(&question),
+            Ok(None) => {
+                let mut inner = app.change();
+                inner.resolve_unstarted_any(&question);
+                inner.tell();
+            }
             Err(why) => {
                 log(format!("which launcher he named could not be read: {why}"));
                 return Some(Reply { say: Say::Unread(Waiting::Launcher).said(), listen: true, question: Some(question.clone()), ..Reply::default() });
@@ -385,14 +447,14 @@ async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
         None => new.tool.clone(),
     };
     let idea = Idea { tool, project: Some(place), model: new.model.clone().map(Pick::Id), effort: new.effort.clone().map(Pick::Id), task: format!("{}{files}", new.task), settings: new.settings.clone(), ..Idea::default() };
-    Some(start(app, radio, text, idea, projects).await)
+    Some(start(app, radio, text, idea, projects, None).await)
 }
 
 /// Who his words are for: the agents he picked on his screen or tagged, the answer to "Who is that for?" asked
 /// just now, whoever he last heard for a control, or whoever a model reads them as for. `Err` with what to answer
 /// when that settles it some other way (another computer, a new agent, a question back).
-#[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
-async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance, control: Option<Control>, files: String, projects: &[Place]) -> Result<Addressed, Reply> {
+#[expect(clippy::result_large_err, clippy::too_many_arguments, reason = "either way it is the answer he is given, made once and handed on whole")]
+async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance, control: Option<Control>, files: String, shown_files: &crate::tower::attachments::Described, projects: &[Place]) -> Result<Addressed, Reply> {
     let (parsed, mut named, roster, names, pending, held) = {
         app.reap();
         let mut inner = app.change();
@@ -496,7 +558,8 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
             }
             Routed::New(mut idea) => {
                 idea.task.push_str(&files);
-                return Err(start(app, radio, text, idea, projects).await);
+                let chat = FromChat { id: said.id.as_str(), scope: said.scope.as_deref(), pictures: shown_files.pictures.clone(), files: shown_files.files.clone() };
+                return Err(start(app, radio, text, idea, projects, Some(chat)).await);
             }
             Routed::Ask(options) if options.is_empty() => return Err(nobody_running()),
             Routed::Group(group) => return Err(held_for_group(app, radio, text, said, &rest, &files, &group)),
@@ -729,7 +792,7 @@ mod tests {
         }
         app.flush();
         assert_eq!(app.store.load(10).unwrap().0.sessions.len(), 1);
-        let _ = addressed(&app, "radio", "hello", &airband_core::radio::Utterance { text: "hello".into(), ..Default::default() }, None, String::new(), &[]).await;
+        let _ = addressed(&app, "radio", "hello", &airband_core::radio::Utterance { text: "hello".into(), ..Default::default() }, None, String::new(), &Default::default(), &[]).await;
         assert!(app.read().sessions.is_empty());
         app.flush();
         assert!(app.store.load(10).unwrap().0.sessions.is_empty(), "written down as gone");
@@ -1409,7 +1472,7 @@ mod tests {
         let idea = Idea { task: "add a cart".into(), ..Idea::default() };
         app.change().call("radio").hold_unplaced(Unplaced { question: QuestionId::new("q1"), idea: idea.clone() });
         let places = [Place { name: "shop".into(), folder: "/w/shop".into() }, Place { name: "garden".into(), folder: "/w/garden".into() }];
-        let reply = new_agent(&app, "radio", "the shop", &answering("the shop", "q1"), "", &places).await;
+        let reply = new_agent(&app, "radio", "the shop", &answering("the shop", "q1"), "", &Default::default(), &places).await;
         let reply = reply.expect("he is told");
         assert_eq!(reply.question.as_ref().map(airband_core::ids::QuestionId::as_str), Some("q1"), "{}", reply.say);
         assert_eq!(app.change().call("radio").unplaced_for(Some("q1")), Some(Unplaced { question: QuestionId::new("q1"), idea }));
@@ -1500,7 +1563,7 @@ mod tests {
         let app = crate::tower::http::tests::app("idea-picked");
         app.change().call("radio").hold_unplaced(Unplaced { question: QuestionId::new("q1"), idea: Idea { task: "add a cart".into(), ..Idea::default() } });
         let said = airband_core::radio::Utterance { to: vec!["a".into()], ..answering("hello", "q1") };
-        assert!(new_agent(&app, "radio", "hello", &said, "", &[]).await.is_none());
+        assert!(new_agent(&app, "radio", "hello", &said, "", &Default::default(), &[]).await.is_none());
         assert!(app.change().call("radio").unplaced_for(Some("q1")).is_some());
     }
 
@@ -1508,7 +1571,7 @@ mod tests {
     async fn his_first_words_are_kept_when_no_model_can_read_who_he_says_they_are_for() {
         let app = crate::tower::http::tests::app("asked-kept");
         app.change().call("radio").ask(asked("q1"));
-        let Err(reply) = addressed(&app, "radio", "the first one", &answering("the first one", "q1"), None, String::new(), &[]).await else { panic!("it is not sent anywhere") };
+        let Err(reply) = addressed(&app, "radio", "the first one", &answering("the first one", "q1"), None, String::new(), &Default::default(), &[]).await else { panic!("it is not sent anywhere") };
         assert_eq!(reply.question.as_ref().map(airband_core::ids::QuestionId::as_str), Some("q1"), "{}", reply.say);
         assert_eq!(app.change().call("radio").asked_for(Some("q1")), Some(asked("q1")));
     }
@@ -1523,11 +1586,11 @@ mod tests {
         }
         // he picked the agent and said nothing more: his first words go, and the question is settled by them
         app.change().call("radio").ask(asked("q1"));
-        let Ok(to) = addressed(&app, "radio", "", &airband_core::radio::Utterance { to: vec!["a".into()], ..answering("", "q1") }, None, String::new(), &[]).await else { panic!("it goes to the agent picked") };
+        let Ok(to) = addressed(&app, "radio", "", &airband_core::radio::Utterance { to: vec!["a".into()], ..answering("", "q1") }, None, String::new(), &Default::default(), &[]).await else { panic!("it goes to the agent picked") };
         assert_eq!((to.rest.as_str(), to.settles.as_ref().map(QuestionId::as_str)), ("ship it", Some("q1")));
         // he picked the agent and said new words: those go, and his first words are not what went
         app.change().call("radio").ask(asked("q2"));
-        let Ok(to) = addressed(&app, "radio", "leave it", &airband_core::radio::Utterance { to: vec!["a".into()], ..answering("leave it", "q2") }, None, String::new(), &[]).await else { panic!("it goes to the agent picked") };
+        let Ok(to) = addressed(&app, "radio", "leave it", &airband_core::radio::Utterance { to: vec!["a".into()], ..answering("leave it", "q2") }, None, String::new(), &Default::default(), &[]).await else { panic!("it goes to the agent picked") };
         assert_eq!((to.rest.as_str(), to.settles), ("leave it", None));
     }
 
@@ -1561,11 +1624,11 @@ mod tests {
         // a tag alone answers it: his first words go to the agent tagged, and nothing is left held
         let app = crate::tower::http::tests::app("asked-settled");
         app.change().call("radio").ask(asked("q1"));
-        let _ = addressed(&app, "radio", "", &airband_core::radio::Utterance { to: vec!["gone".into()], ..answering("", "q1") }, None, String::new(), &[]).await;
+        let _ = addressed(&app, "radio", "", &airband_core::radio::Utterance { to: vec!["gone".into()], ..answering("", "q1") }, None, String::new(), &Default::default(), &[]).await;
         // the agent picked is not running, so he is told; the question is still his to answer
         assert_eq!(app.change().call("radio").asked_for(Some("q1")), Some(asked("q1")));
         // a control that comes with the answer settles it
-        let _ = addressed(&app, "radio", "", &answering("", "q1"), Some(Control::Skip), String::new(), &[]).await;
+        let _ = addressed(&app, "radio", "", &answering("", "q1"), Some(Control::Skip), String::new(), &Default::default(), &[]).await;
         assert_eq!(app.change().call("radio").asked_for(Some("q1")), None);
     }
 
@@ -1592,7 +1655,7 @@ mod tests {
             offered: vec!["m1".into(), "g1".into(), "p1".into()],
         });
         let fresh = "Okay, to the to interactive quick start guide. Even worse, my message disappeared.";
-        let got = addressed(&app, "radio", fresh, &answering(fresh, "q-stale"), None, String::new(), &[]).await;
+        let got = addressed(&app, "radio", fresh, &answering(fresh, "q-stale"), None, String::new(), &Default::default(), &[]).await;
         let to = got.expect("brand-new spoken message must route cleanly and never be swallowed by stale question");
         assert_eq!(to.targets.iter().map(|s| s.agent.id.as_str()).collect::<Vec<_>>(), vec!["q1"]);
         assert_eq!(to.rest, fresh, "new message text must be preserved intact");
@@ -1615,7 +1678,7 @@ mod tests {
         add("a2", "/x/catalog", "catalog", "voice model size");
 
         let words = "To Catalog. Speaker is not narrating anything.";
-        let reply = addressed(&app, "radio", words, &airband_core::radio::Utterance { text: words.into(), ..Default::default() }, None, String::new(), &[]).await.err().expect("two catalog agents ask who for");
+        let reply = addressed(&app, "radio", words, &airband_core::radio::Utterance { text: words.into(), ..Default::default() }, None, String::new(), &Default::default(), &[]).await.err().expect("two catalog agents ask who for");
         let ask_ids: Vec<&str> = reply.ask.iter().map(|id| id.as_str()).collect();
         assert!(ask_ids.iter().take(2).all(|id| *id == "a1" || *id == "a2"), "matching catalog agents must come first, got {ask_ids:?}");
         assert!(reply.say.contains("To Catalog. Speaker is not narrating"), "prompt must quote opening words: {}", reply.say);
@@ -1624,7 +1687,7 @@ mod tests {
 
         // Answering with an ordinal or spoken name resolves deterministically without a model.
         let qid = reply.question.unwrap();
-        let picked = addressed(&app, "radio", "the second one", &answering("the second one", qid.as_str()), None, String::new(), &[]).await.expect("ordinal resolves without model");
+        let picked = addressed(&app, "radio", "the second one", &answering("the second one", qid.as_str()), None, String::new(), &Default::default(), &[]).await.expect("ordinal resolves without model");
         assert_eq!(picked.targets.len(), 1);
         assert_eq!(picked.targets[0].agent.id.as_str(), ask_ids[1]);
         assert_eq!(picked.rest, words);

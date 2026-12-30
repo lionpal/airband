@@ -78,6 +78,9 @@ pub(super) struct Call {
     /// Ideas for a new agent several launchers could start, each held under the id of the question it asked
     /// him back ("Which should start it?").
     unstarted: Vec<Unstarted>,
+    /// Ideas for a new agent with no task yet, each held under the id of the question it asked him back
+    /// ("What should it do?").
+    untasked: Vec<Unplaced>,
     /// How far this radio has the chat on screen: the highest change count it has asked for what follows of,
     /// while it was showing the chat. A line changed after this is one he may not have seen.
     pub(super) has: u64,
@@ -151,9 +154,11 @@ impl Call {
     }
     /// Why an answer to this question finds no words held under it: what became of them when it was settled, or
     /// not held, when this radio has no record of it. Nothing while it still holds them, or holds an idea under
-    /// it (an answer to "Which project?" or "Which should start it?").
+    /// it (an answer to "Which project?", "What should it do?" or "Which should start it?").
     pub(super) fn stale(&self, question: &airband_core::ids::QuestionId) -> Option<airband_core::radio::Stale> {
-        let held = self.asked.iter().any(|a| a.question == *question) || self.unplaced.iter().chain(&self.unnamed).any(|u| u.question == *question) || self.unstarted.iter().any(|u| u.question == *question);
+        let held = self.asked.iter().any(|a| a.question == *question)
+            || self.unplaced.iter().chain(&self.unnamed).chain(&self.untasked).any(|u| u.question == *question)
+            || self.unstarted.iter().any(|u| u.question == *question);
         if held {
             return None;
         }
@@ -202,6 +207,36 @@ impl Call {
     pub(super) fn resolve_unstarted(&mut self, question: &airband_core::ids::QuestionId) {
         self.unstarted.retain(|u| u.question != *question);
     }
+    /// Hold an idea under the question asked about what the new agent should do.
+    pub(super) fn hold_untasked(&mut self, untasked: Unplaced) {
+        self.untasked.push(untasked);
+        let extra = self.untasked.len().saturating_sub(OPEN_QUESTIONS);
+        self.untasked.drain(..extra);
+    }
+    /// The idea held for "What should it do?" when these words answer that question, by its id. Read, not taken.
+    pub(super) fn untasked_for(&self, answers: Option<&str>) -> Option<Unplaced> {
+        self.untasked.iter().find(|u| answers == Some(u.question.as_str())).cloned()
+    }
+    /// The question is settled: the idea is let go.
+    pub(super) fn resolve_untasked(&mut self, question: &airband_core::ids::QuestionId) {
+        self.untasked.retain(|u| u.question != *question);
+    }
+    /// Every launch follow-up question this radio still holds open, by its id.
+    pub(super) fn launch_question_ids(&self) -> impl Iterator<Item = &str> {
+        self.unplaced
+            .iter()
+            .chain(&self.unnamed)
+            .chain(&self.untasked)
+            .map(|u| u.question.as_str())
+            .chain(self.unstarted.iter().map(|u| u.question.as_str()))
+    }
+    /// Drop any held launch follow-up question with this id (e.g. when dismissed from the chat).
+    pub(super) fn clear_launch_question(&mut self, id: &str) {
+        self.unplaced.retain(|u| u.question.as_str() != id);
+        self.unnamed.retain(|u| u.question.as_str() != id);
+        self.untasked.retain(|u| u.question.as_str() != id);
+        self.unstarted.retain(|u| u.question.as_str() != id);
+    }
     pub(super) fn connected(&self) -> bool {
         self.presence.on_call()
     }
@@ -213,6 +248,64 @@ impl Call {
 /// again under its id: the database has every answer.
 pub(super) const SETTLED_KEEP: usize = 200;
 impl Inner {
+    /// Launch follow-up questions still held open on any radio, by id.
+    pub(super) fn open_launch_questions(&self) -> Vec<String> {
+        self.calls.values().flat_map(Call::launch_question_ids).map(str::to_string).collect()
+    }
+    /// Whether this utterance answers a held launch follow-up question (by `answers` or `re`).
+    pub(super) fn has_launch_question_for(&self, said: &airband_core::radio::Utterance) -> bool {
+        let id = said.answers.as_ref().map(airband_core::ids::QuestionId::as_str).or(said.re.as_deref());
+        let Some(id) = id else { return false };
+        self.calls.values().any(|c| c.launch_question_ids().any(|q| q == id))
+    }
+    /// Look up a held "Which project?" question on `radio`, or on any radio when replying by card id (`re`).
+    pub(super) fn unplaced_for_any(&self, radio: &str, answers: Option<&str>, re: Option<&str>) -> Option<Unplaced> {
+        let id = answers.or(re)?;
+        self.calls.get(radio).and_then(|c| c.unplaced_for(Some(id))).or_else(|| {
+            re.and_then(|r| self.calls.values().find_map(|c| c.unplaced_for(Some(r))))
+        })
+    }
+    pub(super) fn resolve_unplaced_any(&mut self, question: &airband_core::ids::QuestionId) {
+        for c in self.calls.values_mut() {
+            c.resolve_unplaced(question);
+        }
+    }
+    /// Look up a held "What should I call the new project?" question on `radio`, or on any radio by card id (`re`).
+    pub(super) fn unnamed_for_any(&self, radio: &str, answers: Option<&str>, re: Option<&str>) -> Option<Unplaced> {
+        let id = answers.or(re)?;
+        self.calls.get(radio).and_then(|c| c.unnamed_for(Some(id))).or_else(|| {
+            re.and_then(|r| self.calls.values().find_map(|c| c.unnamed_for(Some(r))))
+        })
+    }
+    pub(super) fn resolve_unnamed_any(&mut self, question: &airband_core::ids::QuestionId) {
+        for c in self.calls.values_mut() {
+            c.resolve_unnamed(question);
+        }
+    }
+    /// Look up a held "Which should start it?" question on `radio`, or on any radio by card id (`re`).
+    pub(super) fn unstarted_for_any(&self, radio: &str, answers: Option<&str>, re: Option<&str>) -> Option<Unstarted> {
+        let id = answers.or(re)?;
+        self.calls.get(radio).and_then(|c| c.unstarted_for(Some(id))).or_else(|| {
+            re.and_then(|r| self.calls.values().find_map(|c| c.unstarted_for(Some(r))))
+        })
+    }
+    pub(super) fn resolve_unstarted_any(&mut self, question: &airband_core::ids::QuestionId) {
+        for c in self.calls.values_mut() {
+            c.resolve_unstarted(question);
+        }
+    }
+    /// Look up a held "What should it do?" question on `radio`, or on any radio by card id (`re`).
+    pub(super) fn untasked_for_any(&self, radio: &str, answers: Option<&str>, re: Option<&str>) -> Option<Unplaced> {
+        let id = answers.or(re)?;
+        self.calls.get(radio).and_then(|c| c.untasked_for(Some(id))).or_else(|| {
+            re.and_then(|r| self.calls.values().find_map(|c| c.untasked_for(Some(r))))
+        })
+    }
+    pub(super) fn resolve_untasked_any(&mut self, question: &airband_core::ids::QuestionId) {
+        for c in self.calls.values_mut() {
+            c.resolve_untasked(question);
+        }
+    }
     /// Is any radio there?
     pub(super) fn connected(&self) -> bool {
         self.calls.values().any(Call::connected)

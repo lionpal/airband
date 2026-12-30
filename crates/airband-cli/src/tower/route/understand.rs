@@ -498,10 +498,14 @@ fn starting(app: &App, menus: &Menus, projects: &[Place], room: Option<&str>) ->
         (None, _) => String::new(),
     };
     format!(
-        "\n\nOr the user is not talking to any of them: the user wants a NEW agent started. Decide this first. The user says so \
-         outright (\"new idea: …\", \"start an agent to…\", \"launch…\", \"spin up…\": words like these always \
+        "\n\nOr the user is not talking to any of them: the user wants airband to start a NEW agent. Decide this first. The user says so \
+         outright (\"new idea: …\", \"start an agent to…\", \"launch…\", \"spin up an agent to…\": direct launch requests like these \
          mean a new agent, whatever the work is and whoever is already working on something like it; so does asking for a repo to be cloned and worked on, \
-         \"clone github.com/you/app and fix the sign-in\"){by_model}. Work the user simply asks \
+         \"clone github.com/you/app and fix the sign-in\"){by_model}. \
+         However, if the user is talking to an existing agent about its current work and asking IT to hand off, delegate, or spin up another agent \
+         (\"we need another agent for art, please hand off to a new one so we can keep talking about…\", \"hand this off to another agent\", \
+         \"have a new agent take over the UI while we stay on…\"), that is FOR that existing agent, NOT a new agent for airband to start (\"new\" is null). \
+         Work the user simply asks \
          for, with no such sign, is for an agent already running. When the user wants a new agent, \"to\" is empty and \"new\" says \
          what to start: \"project\" is the number of the one the user named, else of the one the work would be done in{room}, going by \
          who the work is for and what it changes more than by what data it happens to read (a fair \
@@ -585,7 +589,7 @@ fn prompt(lines: &[String], latest: &[String], last: &str, rest: &str, starting:
         },
         // asking for a model or a tool by name starts a new agent even when the work is one already running's:
         // that is read first, before the rules for who it is for pull towards an agent
-        first = if can_start { "First, does the user want a NEW agent started (see the end)? If the user does, that settles it. Otherwise: " } else { "" },
+        first = if can_start { "First, does the user want airband to start a NEW agent (see the end)? If the user does, that settles it — unless the user is asking an existing agent to hand off or delegate part of its own work. Otherwise: " } else { "" },
         shape = if can_start { ",\"new\":null or {\"tool\":…,\"tool_said\":…,\"project\":…,\"project_said\":…,\"model\":…,\"model_said\":…,\"effort\":…,\"effort_said\":…,\"task\":\"…\",\"repo\":…,\"name\":…}" } else { "" }
     )
 }
@@ -949,5 +953,51 @@ mod tests {
         let res: Result<Out, String> = with_deadline(ROUTE_WITHIN, std::future::pending()).await;
         assert!(res.is_err());
         assert_eq!(began.elapsed(), ROUTE_WITHIN);
+    }
+
+    #[test]
+    fn routing_prompt_keeps_existing_agent_handoffs_on_the_agent_and_direct_launches_as_new() {
+        let app = crate::tower::http::tests::app("handoff-prompt");
+        let places = [Place { name: "arcady".into(), folder: "/w/arcady".into() }];
+        let menus = Menus { tools: Vec::new(), models: Listing::of(&[], |m| &m.models), efforts: Listing::of(&[], |m| &m.efforts) };
+        let start_part = starting(&app, &menus, &places, None);
+        let full_prompt = prompt(
+            &["1. creature tamer (letters CT; working now; last said: Ready to iterate on Dawn Harbor.)".into()],
+            &[],
+            "",
+            "i think we need another agent for art and initial town iteration. please hand off to a new astra agent so we can keep talking about strategy and gameplay and story",
+            &start_part,
+            true,
+            false,
+        );
+        assert!(full_prompt.contains("spin up an agent to"), "direct launch rule preserved: {full_prompt}");
+        assert!(full_prompt.contains("hand off") && full_prompt.contains("delegate"), "handoff carve-out present: {full_prompt}");
+
+        let existing = Session::new(
+            airband_core::agent::Agent { id: "ct".into(), ..crate::adapters::agent_with("", "t") },
+            Callsign { project: "arcady".into(), number: "creature tamer".into(), named: true, with_team: false },
+            TeamId::new("/w/arcady"),
+        );
+        let scene = Scene {
+            spoken: Vec::new(),
+            focus: None,
+            all: vec![existing.clone()],
+            quiet: vec![(existing.clone(), None)],
+            names: airband_core::routing::Names::new(std::slice::from_ref(&existing.callsign)),
+            active: HashMap::new(),
+            began: None,
+            recent: Vec::new(),
+        };
+        let listed = [Listed::Here(&existing)];
+
+        // Existing agent handoff -> routed to that agent, not a new launch.
+        let handoff_out: Out = serde_json::from_str(r#"{"to":[1],"all":false,"sure":true,"outright":false,"not_for_marked":false,"new":null}"#).unwrap();
+        let Routed::Sure(targets) = answered(handoff_out, &scene, &listed, None, &menus, &places, true) else { panic!("handoff must route to existing agent") };
+        assert_eq!(targets.iter().map(|s| s.agent.id.as_str()).collect::<Vec<_>>(), vec!["ct"]);
+
+        // Direct launch ("spin up an agent to...") -> still starts a new agent.
+        let launch_out: Out = serde_json::from_str(r#"{"to":[],"all":false,"sure":true,"outright":false,"not_for_marked":false,"new":{"tool":null,"tool_said":null,"project":1,"project_said":null,"model":[],"model_said":null,"effort":[],"effort_said":null,"task":"fix the tests","repo":null,"name":null}}"#).unwrap();
+        let Routed::New(idea) = answered(launch_out, &scene, &listed, None, &menus, &places, true) else { panic!("direct launch must still start a new agent") };
+        assert_eq!((idea.project.as_ref().map(|p| p.name.as_str()), idea.task.as_str()), (Some("arcady"), "fix the tests"));
     }
 }
