@@ -397,7 +397,11 @@ impl Takes {
     /// His computer took the message made from it, and what came of it: its sound is deleted, as for any taken.
     /// What came last is what stands: an answer told after "taken" says more.
     pub(crate) fn came_of(&self, id: &str, how: Settled) {
+        // before the take is deleted: a wait that finds neither takes his words for not on their way
+        self.note_settled(id, how);
         self.delete(id);
+    }
+    fn note_settled(&self, id: &str, how: Settled) {
         let (list, moved) = &self.settled;
         let mut list = list.lock().unwrap_or_else(|e| e.into_inner());
         match list.iter_mut().find(|(t, _)| t == id) {
