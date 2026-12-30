@@ -156,22 +156,29 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
     };
     // A line-driven agent resumes with the native id substituted above.
     // A fresh launch never inherits permission from a previous session.
-    if !fresh && matches!(held, config::Held::Lines { .. })
-        && let Some(grant) = cfg.account_resumes.get(&kept.id)
-        && grant.launcher == kept.launcher
-    {
-        if grant.cwd != kept.cwd || kept.cwd.is_empty() || kept.id.is_empty()
-            || grant.account.trim().is_empty() || grant.organization.trim().is_empty()
+    if !fresh && matches!(held, config::Held::Lines { .. }) {
+        if let Some(grant) = cfg.account_resumes.get(&kept.id)
+            && grant.launcher == kept.launcher
         {
-            return Err(crate::hold::CHECK_ACCOUNT.into());
+            if grant.cwd != kept.cwd || kept.cwd.is_empty() || kept.id.is_empty()
+                || grant.account.trim().is_empty() || grant.organization.trim().is_empty()
+            {
+                return Err(crate::hold::CHECK_ACCOUNT.into());
+            }
+            let option = crate::adapters::account_resume_option(&launcher.harness, &kept.launcher, &program, &kept.id)
+                .ok_or(crate::hold::CHECK_ACCOUNT)?;
+            let target = airband_core::identity::AccountIdentity::Id { id: grant.account.clone(), org: Some(grant.organization.clone()) };
+            // Only a fingerprint goes to the holder. It checks the local sign-in
+            // immediately before starting the tool, even after a slow process start.
+            holder.arg("--resume-account").arg(crate::adapters::login_fingerprint(&launcher.harness, &target).ok_or(crate::hold::CHECK_ACCOUNT)?);
+            program.push(option.into());
+        } else if cfg.auto_switch_accounts
+            && let Some(option) = crate::adapters::account_resume_option(&launcher.harness, &kept.launcher, &program, &kept.id)
+        {
+            // When experimental auto-switch accounts is enabled, allow held print-mode sessions to resume
+            // under the newly switched account.
+            program.push(option.into());
         }
-        let option = crate::adapters::account_resume_option(&launcher.harness, &kept.launcher, &program, &kept.id)
-            .ok_or(crate::hold::CHECK_ACCOUNT)?;
-        let target = airband_core::identity::AccountIdentity::Id { id: grant.account.clone(), org: Some(grant.organization.clone()) };
-        // Only a fingerprint goes to the holder. It checks the local sign-in
-        // immediately before starting the tool, even after a slow process start.
-        holder.arg("--resume-account").arg(crate::adapters::login_fingerprint(&launcher.harness, &target).ok_or(crate::hold::CHECK_ACCOUNT)?);
-        program.push(option.into());
     }
     holder.arg("--");
     for a in &program {

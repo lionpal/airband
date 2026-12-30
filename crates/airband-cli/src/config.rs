@@ -142,6 +142,12 @@ pub(crate) struct Config {
     /// the phone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) your_call_all: bool,
+    /// Automatically switch to another saved account and resume held agents when a usage limit is hit, an
+    /// experimental setting: on, each provider switches once per exhaustion (deduplicated across concurrent
+    /// agents on this computer) and interrupted held agents resume on the new account. Off (as on a new
+    /// install), account switching stays manual. By his switch on the phone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) auto_switch_accounts: bool,
     /// Whether a coding session he opened himself is given airband's tools (sending him files, and reaching his
     /// other agents while messages between computers are on): on unless he turns it off ([`SESSION_TOOLS`]).
     /// Agents airband runs, and those an agent defined in memory runs in, always have them.

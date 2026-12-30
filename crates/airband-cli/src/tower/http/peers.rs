@@ -46,6 +46,10 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
                 crate::tower::route::your_calls(&app).await;
             }
         }
+        Change::AutoSwitchAccounts { on } => {
+            app.settings.change(|cfg| cfg.auto_switch_accounts = on).map_err(no)?;
+            log(format!("auto-switching accounts on a usage limit turned {} from his phone", if on { "on" } else { "off" }));
+        }
         // off, as it is until he turns it on: not introduced to anything
         Change::Introduce(_) if !app.cfg().peers_on => return Err(No(Shut::PeersOff.refusal())),
         Change::Introduce(intro) => {

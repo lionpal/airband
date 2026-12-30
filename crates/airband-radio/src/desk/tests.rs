@@ -1664,6 +1664,25 @@ fn allowing_every_request_is_off_until_he_turns_it_on_and_every_computer_is_owed
     desk.set_your_call_all(true);
     let kept = crate::desk::intents::KeptIntents::open(&at).now;
     assert!(desk.your_call_all_on() && kept.your_call_all.unwrap().owed(&StationId::new("mini")) && !kept.approve_all.unwrap().wanted);
+    // auto-switching accounts on usage limit is its own switch, off until turned on
+    assert!(!desk.auto_switch_accounts_on() && !desk.view().settings.is_some_and(|s| s.auto_switch_accounts));
+    desk.set_auto_switch_accounts(true);
+    let kept = crate::desk::intents::KeptIntents::open(&at).now;
+    assert!(desk.auto_switch_accounts_on() && kept.auto_switch_accounts.unwrap().owed(&StationId::new("mini")));
+    // an older tower that does not know the switch refuses it clearly and is not retried until changed
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        let mini = station("mini", 1, &[], Vec::new());
+        let id = mini.id();
+        state.computers.push(mini);
+        state.intents.now.auto_switch_accounts.as_mut().unwrap().record::<()>(&id, &crate::desk::fanout::Reach::Refused("Update airband on this computer.".into()));
+        assert!(!state.intents.now.auto_switch_accounts.as_ref().unwrap().owed(&id));
+    }
+    let intent = desk.view().intents.into_iter().find(|i| i.kind == IntentKind::AutoSwitchAccounts).expect("older tower refusal is surfaced");
+    assert_eq!(intent.computers.len(), 1);
+    assert_eq!(intent.computers[0].state, DeskDelivery::Refused { reason: "Update airband on this computer.".into() });
+    desk.set_auto_switch_accounts(false);
+    assert!(!crate::desk::intents::KeptIntents::open(&at).now.auto_switch_accounts.unwrap().wanted);
     let _ = std::fs::remove_dir_all(dir);
 }
 

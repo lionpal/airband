@@ -121,6 +121,9 @@ struct SetupView: View {
                         // off until he turns it on; on, each computer answers every question as his YOLO button does
                         Toggle(isOn: Binding(get: { model.settings?.yourCallAll == true }, set: { model.desk.setYourCallAll(on: $0); model.refresh() })) { SwitchLabel(title: "YOLO every question", says: "Every question is answered \u{201C}Do whatever you think is best.\u{201D}") }
                             .accessibilityIdentifier("yolo-every-question")
+                        // off until he turns it on; on, each computer switches accounts and resumes when a usage limit is hit
+                        Toggle(isOn: Binding(get: { model.settings?.autoSwitchAccounts == true }, set: { model.desk.setAutoSwitchAccounts(on: $0); model.refresh() })) { SwitchLabel(title: "Auto-switch accounts", says: "Switch accounts and resume when a usage limit is hit. Make sure you\u{2019}re logged into more than one account on each computer.") }
+                            .accessibilityIdentifier("auto-switch-accounts")
                     } header: {
                         Text("Experimental")
                     }

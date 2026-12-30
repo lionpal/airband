@@ -169,6 +169,25 @@ function SwitchRow(name: string, on: boolean, set: (on: boolean) => void) {
   .padding({ left: 18, right: 14, top: 6, bottom: 6 })
 }
 
+@Builder
+function SwitchNoteRow(name: string, note: string, on: boolean, set: (on: boolean) => void) {
+  Row({ space: 12 }) {
+    Column({ space: 2 }) {
+      Text(name).fontSize(17).fontFamily(Inter.regular).fontColor(Palette.ink)
+      Text(note).fontSize(13).fontFamily(Inter.regular).fontColor(Palette.soft).lineHeight(17)
+    }
+    .alignItems(HorizontalAlign.Start)
+    .layoutWeight(1)
+    Toggle({ type: ToggleType.Switch, isOn: on })
+      .selectedColor(Palette.signal)
+      .switchPointColor('#FFFFFF')
+      .onChange((now: boolean) => set(now))
+  }
+  .width('100%')
+  .constraintSize({ minHeight: 56 })
+  .padding({ left: 18, right: 14, top: 12, bottom: 12 })
+}
+
 /** How the summaries are written: his own instructions, saved when he says, or the usual ones back. */
 @ComponentV2
 struct BriefPage {
@@ -458,6 +477,12 @@ export struct Settings {
                   this.radio!.refresh();
                 })
               }
+              RowRule()
+              // off until he turns it on; on, each computer switches accounts and resumes when a usage limit is hit
+              SwitchNoteRow(W.autoSwitchAccounts, W.autoSwitchAccountsNote, this.radio.view.settings.autoSwitchAccounts, (on: boolean) => {
+                this.radio!.desk.setAutoSwitchAccounts(on);
+                this.radio!.refresh();
+              })
             }
             .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
           }

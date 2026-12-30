@@ -59,6 +59,9 @@ pub struct DeskSettings {
     /// Every question an agent asks him is left to that agent, on all his computers: experimental, off until he
     /// turns it on.
     pub your_call_all: bool,
+    /// Switch to another saved account and resume held agents when a usage limit is hit, on all his computers:
+    /// experimental, off until he turns it on.
+    pub auto_switch_accounts: bool,
     /// The first run, while he is going through it.
     pub first_run: Option<FirstRun>,
 }
@@ -325,6 +328,7 @@ impl Desk {
             peers_move: self.peers_move_on(),
             approve_all: self.approve_all_on(),
             your_call_all: self.your_call_all_on(),
+            auto_switch_accounts: self.auto_switch_accounts_on(),
         })
     }
 }

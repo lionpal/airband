@@ -157,6 +157,11 @@ pub enum Change {
     /// his YOLO button does. A request for leave is not a question. A tower that does not know it refuses it,
     /// and goes on asking him.
     YourCalls { on: bool },
+    /// His switch for switching accounts automatically when a usage limit is hit (experimental, off until he
+    /// turns it on): on, this computer switches to another saved account of the same coding tool once per
+    /// exhaustion and resumes interrupted held agents. A tower that does not know it refuses it, and leaves
+    /// account switching manual.
+    AutoSwitchAccounts { on: bool },
     Introduce(Introduction),
     /// The pair this tower knows by [`pair_of`] is over: both its channels close.
     Stop { pair: String },
@@ -749,6 +754,7 @@ mod tests {
         assert_eq!(serde_json::to_value(Change::Starts { on: true }).unwrap(), serde_json::json!({ "change": "starts", "on": true }));
         assert_eq!(serde_json::from_str::<Change>(r#"{"change":"approves","on":true}"#).unwrap(), Change::Approves { on: true });
         assert_eq!(serde_json::from_str::<Change>(r#"{"change":"your_calls","on":true}"#).unwrap(), Change::YourCalls { on: true });
+        assert_eq!(serde_json::from_str::<Change>(r#"{"change":"auto_switch_accounts","on":true}"#).unwrap(), Change::AutoSwitchAccounts { on: true });
     }
 
     #[test]

@@ -196,6 +196,9 @@ pub struct SettingsWords {
     /// Every question is left to the agent that asked it, and what that takes in.
     pub your_call_all: String,
     pub your_call_all_note: String,
+    /// Auto-switching accounts on a usage limit, and the note reminding him to sign into multiple accounts.
+    pub auto_switch_accounts: String,
+    pub auto_switch_accounts_note: String,
     /// His computers: the one new agents start on, what it is for, and none chosen yet.
     pub computers: String,
     pub main_computer: String,
@@ -302,6 +305,8 @@ pub fn settings_words(kind: DeviceKind) -> SettingsWords {
         approve_all_note: "Every request with Allow is allowed at once, on all your computers, secret files included.".into(),
         your_call_all: "YOLO every question".into(),
         your_call_all_note: "Every question an agent asks is answered \u{201c}Do whatever you think is best\u{201d} at once, on all your computers.".into(),
+        auto_switch_accounts: "Auto-switch accounts".into(),
+        auto_switch_accounts_note: "Switch accounts and resume when a usage limit is hit. Make sure you\u{2019}re logged into more than one account on each computer.".into(),
         computers: "Computers".into(),
         main_computer: "Default computer".into(),
         main_computer_note: "New chats start here.".into(),

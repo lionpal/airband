@@ -28,20 +28,31 @@ fn take_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<Strin
         ev.event = failure;
     }
     // Let the holder finish posting its event before asking it to close.
-    if matches!(ev.event, Event::Stopped { failure: Some(airband_core::failure::Failure::UsageLimit), ended: Some(airband_core::agent::TurnEnded::Failed), .. })
-        && ev.agent.deliver == Some(Deliver::Held) && ev.agent.pid.is_some()
-        && app.read().kept_held(&ev.agent.id).is_some()
-        && crate::adapters::launch_login(&ev.agent.harness).is_some()
-    {
-        let tower = app.clone();
-        app.tasks.now("check the account after a limit", async move {
-            if !held::resume_after_limit(&tower, &ev.agent).await
-                && let Err(why) = finish_event(&tower, ev, fragment)
-            {
-                log(format!("could not report a usage limit: {why}"));
-            }
-        });
-        return Ok(());
+    if let Event::Stopped { failure: Some(airband_core::failure::Failure::UsageLimit), ended: Some(airband_core::agent::TurnEnded::Failed), resets, .. } = &ev.event {
+        let auto = app.cfg().auto_switch_accounts && crate::adapters::has_logins(&ev.agent.harness);
+        if ev.agent.deliver == Some(Deliver::Held) && ev.agent.pid.is_some()
+            && app.read().kept_held(&ev.agent.id).is_some()
+            && (crate::adapters::launch_login(&ev.agent.harness).is_some() || auto)
+        {
+            let tower = app.clone();
+            let resets = resets.clone();
+            app.tasks.now("check the account after a limit", async move {
+                if !held::resume_after_limit(&tower, &ev.agent, resets.as_ref()).await
+                    && let Err(why) = finish_event(&tower, ev, fragment)
+                {
+                    log(format!("could not report a usage limit: {why}"));
+                }
+            });
+            return Ok(());
+        }
+        if auto {
+            let tower = app.clone();
+            let harness = ev.agent.harness.clone();
+            let resets = resets.clone();
+            app.tasks.now("auto-switch account after a limit", async move {
+                let _ = accounts::auto_switch_on_limit(&tower, &harness, None, resets.as_ref()).await;
+            });
+        }
     }
     finish_event(app, ev, fragment)
 }

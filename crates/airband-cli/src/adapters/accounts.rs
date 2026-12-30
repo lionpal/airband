@@ -8,7 +8,18 @@ use airband_core::identity::{AccountIdentity, IdSource, Place, Under};
 /// refresh leaves the person and workspace unchanged. Never send the login itself.
 pub(crate) fn launch_login(tool: &str) -> Option<String> {
     if !harness(tool)?.acp?.login_at_start { return None; }
+    current_login(tool)
+}
+
+/// A local comparison of the active login for any tool that supports saved logins,
+/// whether driven by ACP or lines. Never sends credentials or account identifiers.
+pub(crate) fn current_login(tool: &str) -> Option<String> {
     login_fingerprint(tool, &local_identity(tool)).or_else(|| super::logins::live_fingerprint(tool))
+}
+
+/// Whether this tool's catalog row defines saved logins that airband can switch between.
+pub(crate) fn has_logins(tool: &str) -> bool {
+    super::logins::shape(tool).is_some()
 }
 
 pub(crate) fn login_fingerprint(tool: &str, identity: &AccountIdentity) -> Option<String> {

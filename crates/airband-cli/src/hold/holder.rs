@@ -275,7 +275,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         command.spawn()
     };
     let errors = Arc::new(Mutex::new(String::new()));
-    let login = crate::adapters::launch_login(&harness);
+    let login = crate::adapters::current_login(&harness);
     let spawned = if read.flag("resume-account").is_some_and(|expected| !resume_matches(&harness, expected, &crate::adapters::local_identity(&harness))) {
         Err(NotStarted::Told(super::CHECK_ACCOUNT.into()))
     } else {

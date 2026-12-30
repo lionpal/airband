@@ -555,6 +555,8 @@ pub enum IntentKind {
     ApproveAll,
     /// Whether every question an agent asks him is left to that agent (experimental).
     YourCallAll,
+    /// Whether his computers switch accounts and resume automatically on a usage limit (experimental).
+    AutoSwitchAccounts,
     /// His choices about his teams: what he called each, and where he put the agents of a folder. Never listed
     /// among what his computers do not have yet.
     Teams,

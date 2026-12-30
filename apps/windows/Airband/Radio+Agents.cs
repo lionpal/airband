@@ -154,6 +154,7 @@ sealed partial class Radio
     public void SetPeersMove(bool on) { Desk.SetPeersMove(on); Refresh(); }
     public void SetApproveAll(bool on) { Desk.SetApproveAll(on); Refresh(); }
     public void SetYourCallAll(bool on) { Desk.SetYourCallAll(on); Refresh(); }
+    public void SetAutoSwitchAccounts(bool on) { Desk.SetAutoSwitchAccounts(on); Refresh(); }
 
     /// Have its computer take over an agent he started in a terminal, so his words reach it as his own.
     public void TakeOver(string agent) => Tell("It was not taken over.", () => Desk.TakeOver(agent));
