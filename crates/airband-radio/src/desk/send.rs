@@ -248,7 +248,7 @@ impl Desk {
                 let Some((radio, callsign)) = state.computers.iter().find_map(|s| {
                     s.agents
                         .iter()
-                        .find(|a| a.id == agent_id && !a.archived && a.reaches)
+                        .find(|a| a.id == agent_id && !a.archived && a.reaches && a.state != AgentState::Working)
                         .map(|a| (s.radio.clone(), a.callsign.clone()))
                 }) else {
                     return;

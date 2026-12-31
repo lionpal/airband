@@ -486,13 +486,13 @@ impl Desk {
             .cloned()
             .collect();
         dormant.sort_by_key(|d| d.name.to_lowercase());
-        // Inside an agent's own chat, Poke targets just that agent (when live and reachable); in a team or all,
-        // it targets every top-level agent there that stopped without finishing.
+        // Inside an agent's own chat, Poke targets just that agent whenever it is live, reachable, and not
+        // actively working; in a team or all, it targets every top-level agent there that stopped without finishing.
         let poked = match agent.as_ref() {
             Some(id) => state
                 .everyone()
                 .into_iter()
-                .find(|a| a.id == *id && !a.archived && a.reaches)
+                .find(|a| a.id == *id && !a.archived && a.reaches && a.state != AgentState::Working)
                 .map(|a| {
                     let team = workers
                         .iter()

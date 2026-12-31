@@ -2282,10 +2282,15 @@ fn the_poke_button_shows_whoever_a_poke_would_set_going_in_the_room_he_is_lookin
     let shop = view.rooms.iter().find(|r| r.members.iter().any(|m| m.id == "shop 1")).unwrap().id.clone();
     desk.look(Some(shop.clone()), None);
     assert_eq!(poked(&desk.view()), ["shop 1"]);
-    // looking at one agent of it: Poke targets just that agent directly (not other stalled agents in the room)
+    // looking at one agent while it is actively working: Poke is disabled and does not poke other stalled agents
     desk.look(Some(shop.clone()), Some("shop 2".into()));
-    assert_eq!(poked(&desk.view()), ["shop 2"]);
     let radio = desk.shared.state.lock().unwrap().computers[0].radio.clone();
+    assert!(desk.view().poked.is_empty());
+    desk.poke(Some(shop.clone()));
+    assert!(radio.unsent().is_empty());
+    // once that focused agent stops (Idle, Stalled, or Asking): Poke targets just it directly
+    desk.shared.state.lock().unwrap().computers[0].agents[1].state = AgentState::Idle;
+    assert_eq!(poked(&desk.view()), ["shop 2"]);
     desk.poke(Some(shop.clone()));
     let sent = radio.unsent();
     assert_eq!(sent.len(), 1);
