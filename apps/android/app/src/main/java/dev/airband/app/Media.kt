@@ -168,6 +168,30 @@ object PictureLoader {
         return if (long(b) > long(a)) b else a
     }
 
+    /// Whether the file begins with a GIF header (`GIF87a` / `GIF89a`).
+    fun isGif(path: String): Boolean = runCatching {
+        java.io.FileInputStream(path).use { s ->
+            val head = ByteArray(6)
+            s.read(head) == 6 && head[0] == 'G'.code.toByte() && head[1] == 'I'.code.toByte() && head[2] == 'F'.code.toByte() && head[3] == '8'.code.toByte()
+        }
+    }.getOrDefault(false)
+
+    /// Decode an animated GIF into an `AnimatedImageDrawable` on Android 9+ (API 28+); null for static images or older Android.
+    fun animated(path: String, side: Int): android.graphics.drawable.AnimatedImageDrawable? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P || !isGif(path)) return null
+        return runCatching {
+            val source = android.graphics.ImageDecoder.createSource(java.io.File(path))
+            val drawable = android.graphics.ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
+                val longSide = max(info.size.width, info.size.height)
+                if (longSide > side && side > 0) {
+                    val scale = side.toFloat() / longSide.toFloat()
+                    decoder.setTargetSize(max(1, (info.size.width * scale).toInt()), max(1, (info.size.height * scale).toInt()))
+                }
+            }
+            drawable as? android.graphics.drawable.AnimatedImageDrawable
+        }.getOrNull()
+    }
+
     /// The long side a picture is decoded at full screen: as large as it was sent, up to this.
     const val fullSide = 4096
 }
@@ -181,12 +205,36 @@ fun PictureImage(radio: Radio, m: ChatMessage, p: ChatPicture, side: Int, fill: 
     LaunchedEffect(p.id) { if (p.onPhone == null || full) radio.loadPicture(m, p) }
     val here = p.onPhone
     val fetched = radio.pictureFiles[p.id]
-    val image by produceState<Bitmap?>(null, here, fetched, side) {
-        value = withContext(Dispatchers.IO) { (if (full) PictureLoader.sharper(here, fetched) else here ?: fetched)?.let { PictureLoader.image(it, side) } }
+    val loaded by produceState<Pair<android.graphics.drawable.AnimatedImageDrawable?, Bitmap?>>(null to null, here, fetched, side) {
+        value = withContext(Dispatchers.IO) {
+            val path = if (full) PictureLoader.sharper(here, fetched) else here ?: fetched
+            if (path == null) null to null
+            else PictureLoader.animated(path, side)?.let { it to null } ?: (null to PictureLoader.image(path, side))
+        }
+    }
+    DisposableEffect(loaded.first) {
+        val anim = loaded.first
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) anim?.start()
+        onDispose { if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) anim?.stop() }
     }
     Box(modifier, contentAlignment = Alignment.Center) {
-        val shown = image
-        if (shown != null) Image(shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = if (fill) ContentScale.Crop else ContentScale.Fit)
+        val anim = loaded.first
+        val shown = loaded.second
+        if (anim != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    android.widget.ImageView(ctx).apply {
+                        scaleType = if (fill) android.widget.ImageView.ScaleType.CENTER_CROP else android.widget.ImageView.ScaleType.FIT_CENTER
+                        setImageDrawable(anim)
+                    }
+                },
+                update = { view ->
+                    view.scaleType = if (fill) android.widget.ImageView.ScaleType.CENTER_CROP else android.widget.ImageView.ScaleType.FIT_CENTER
+                    if (view.drawable !== anim) view.setImageDrawable(anim)
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (shown != null) Image(shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = if (fill) ContentScale.Crop else ContentScale.Fit)
         else {
             Box(Modifier.fillMaxSize().background(Palette.raised))
             Icon(Icons.Outlined.Image, null, tint = Palette.quiet, modifier = Modifier.size(20.dp))

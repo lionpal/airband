@@ -83,7 +83,21 @@ static class Pictures
         }
         if (path is null || !File.Exists(path)) return;
         if (p.OnPhone is null) files[p.Id] = path;
-        image.Source = new BitmapImage(new Uri(path)) { DecodePixelWidth = side, DecodePixelType = DecodePixelType.Logical };
+        // WinUI BitmapImage natively animates GIFs when DecodePixelWidth is omitted.
+        image.Source = IsGif(path)
+            ? new BitmapImage(new Uri(path)) { AutoPlay = true }
+            : new BitmapImage(new Uri(path)) { DecodePixelWidth = side, DecodePixelType = DecodePixelType.Logical };
+    }
+
+    static bool IsGif(string path)
+    {
+        try
+        {
+            using var s = File.OpenRead(path);
+            Span<byte> head = stackalloc byte[4];
+            return s.Read(head) == 4 && head[0] == (byte)'G' && head[1] == (byte)'I' && head[2] == (byte)'F' && head[3] == (byte)'8';
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// A picture's longer side in pixels, from its file's header: nothing when it cannot be read.
