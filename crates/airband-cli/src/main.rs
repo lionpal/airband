@@ -148,6 +148,7 @@ enum Command {
     Run,
     Setup,
     Start,
+    Restart,
     Install,
     Startup,
     Uninstall,
@@ -175,6 +176,7 @@ enum Command {
     Triage,
     Progress,
     Version,
+    Help,
     Wire,
     Peers,
     Engine,
@@ -183,6 +185,29 @@ enum Command {
     Move,
     Mcp,
     Screen,
+}
+
+/// How commands are grouped when listed in help output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Service,
+    Pairing,
+    Chat,
+    Peers,
+    Tools,
+}
+
+impl Group {
+    const ALL: [Group; 5] = [Group::Service, Group::Pairing, Group::Chat, Group::Peers, Group::Tools];
+    fn title(self) -> &'static str {
+        match self {
+            Group::Service => "Service & setup",
+            Group::Pairing => "Pairing & settings",
+            Group::Chat => "Chat & agents",
+            Group::Peers => "Other computers",
+            Group::Tools => "Tools & plumbing",
+        }
+    }
 }
 
 /// Which copy of the catalogue a command reads, and what is said of it.
@@ -201,62 +226,90 @@ enum Catalogue {
 /// One command: what it is, the words that call it (the first is its name), how it is written, and what it does.
 struct Listed {
     command: Command,
+    group: Group,
     names: &'static [&'static str],
     usage: &'static str,
     does: &'static str,
     catalogue: Catalogue,
 }
 
-/// Every command, in the order they are listed to him. The one list of them.
+/// Every command, grouped in the order they are listed to him. The one list of them.
 const COMMANDS: &[Listed] = &[
-    Listed { command: Command::Run, names: &["run"], usage: "run", does: "the tower itself, in the foreground (also with no command)", catalogue: Catalogue::Logged },
-    Listed { command: Command::Setup, names: &["setup"], usage: "setup [--no-start] [--no-start-at-login]", does: "choose the coding tools and what reads, then install", catalogue: Catalogue::Fresh },
-    Listed { command: Command::Start, names: &["start"], usage: "start [--no-start-at-login]", does: "install, and show the code a phone scans when none is paired (the first time, it asks whether airband starts at login)", catalogue: Catalogue::Kept },
-    Listed { command: Command::Install, names: &["install"], usage: "install [--no-start-at-login]", does: "add the hooks of the coding tools you use and start the tower, and at login unless you said not to", catalogue: Catalogue::Kept },
-    Listed { command: Command::Startup, names: &["startup"], usage: "startup [on | off]", does: "whether the tower starts each time you log in", catalogue: Catalogue::Kept },
-    Listed { command: Command::Uninstall, names: &["uninstall"], usage: "uninstall", does: "remove both", catalogue: Catalogue::Kept },
-    Listed { command: Command::Status, names: &["status"], usage: "status [--json]", does: "agents, and what is waiting to be heard (`--json`: as the tower's own page has it)", catalogue: Catalogue::Kept },
-    Listed { command: Command::Keys, names: &["keys"], usage: "keys [add <provider> | remove <name>]", does: "the keys you gave, one per provider", catalogue: Catalogue::Kept },
-    Listed { command: Command::Relay, names: &["relay"], usage: "relay <url> | off", does: "reach radios through this relay, or through none", catalogue: Catalogue::Kept },
-    Listed { command: Command::Lan, names: &["lan"], usage: "lan [on | off]", does: "whether a phone on the same network may reach this computer straight", catalogue: Catalogue::Kept },
-    Listed { command: Command::Resume, names: &["resume"], usage: "resume [on | off]", does: "whether the chats in your terminals come back after this computer restarts", catalogue: Catalogue::Kept },
-    Listed { command: Command::Projects, names: &["projects"], usage: "projects [<folder>]", does: "the folder new projects are made and cloned in (~/airband unless set)", catalogue: Catalogue::Kept },
-    Listed { command: Command::Model, names: &["model"], usage: "model [<provider>]", does: "what reads your agents' messages (listening and voice are chosen on the phone)", catalogue: Catalogue::Fresh },
-    Listed { command: Command::Pair, names: &["pair"], usage: "pair [name]", does: "print the link that sets up a radio (its name: phone, unless given)", catalogue: Catalogue::Kept },
-    Listed { command: Command::Unpair, names: &["unpair"], usage: "unpair <name>", does: "cut a paired radio off", catalogue: Catalogue::Kept },
-    Listed { command: Command::Quick, names: &["quick"], usage: "quick [add | remove]", does: "the quick messages a phone offers", catalogue: Catalogue::Kept },
-    Listed { command: Command::Accounts, names: &["accounts"], usage: "accounts", does: "the logins of a coding tool, and which one its agents run under", catalogue: Catalogue::Kept },
-    Listed { command: Command::Catalog, names: &["catalog"], usage: "catalog ...", does: "the catalog built into this program: export, sign, check, stamp", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Release, names: &["release"], usage: "release ...", does: "the signed list of a release's files: list, sign, key, check (scripts/sign-release.sh)", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Update, names: &["update"], usage: "update [status | on | off | now]", does: "whether airband updates itself here (on unless turned off), and how the last look went; now: look now", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Radio, names: &["radio"], usage: "radio [--link <pairing link>]", does: "a radio in this terminal: transmissions are printed, typed lines are replies (it makes no sound: voice is the phone's)", catalogue: Catalogue::Kept },
-    Listed { command: Command::Feed, names: &["feed"], usage: "feed [--team <team> | --agent \"<callsign>\"] [--once] [--json]", does: "the chat in this terminal: every message, cut to a line or two (`--json`: one message a line, as data)", catalogue: Catalogue::Kept },
-    Listed { command: Command::Send, names: &["send"], usage: "send \"@shop2 ...\" [--keep-trying [--json]]", does: "say something; @group and @all work too (`--keep-trying --json`: what came of it, as data)", catalogue: Catalogue::Kept },
-    Listed { command: Command::Send, names: &[], usage: "send <computer>/<agent> \"...\" [--wait] [--json]", does: "run by an agent: ask an agent on another of your computers (answered with a task)", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Task, names: &["task"], usage: "task <task> [--wait] [--json]", does: "run by an agent: how a task it sent stands, and its answer", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Cancel, names: &["cancel"], usage: "cancel <task>", does: "run by an agent: take back a task it sent", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Peers, names: &["peers"], usage: "peers [off | on | start off | start on | move off | move on] [--json]", does: "your other computers and their agents; off stops messages between this computer and them; start on lets their agents start agents here without asking; move on lets them take sessions from here", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Engine, names: &["engine"], usage: "engine [on | off | run <agent> [words] | event <topic> [words] | recall <words>] [--json]", does: "the agents in airband's memory and their runs; on lets agents defined in memory run (you allow each on your phone)", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Move, names: &["move"], usage: "move <computer>/<agent> [--workspace] [--into <folder>] [--json]", does: "bring a session here from another of your computers: it carries on here and ends there (--workspace: its branch and uncommitted work come too)", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Mcp, names: &["mcp"], usage: "mcp", does: "run by a coding tool: the same as tools an agent calls (MCP, on standard input and output)", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Launch, names: &["launch"], usage: "launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task…]", does: "start a new chat in one of your teams that has an agent here (`airband status` lists them)", catalogue: Catalogue::Kept },
-    Listed { command: Command::Triage, names: &["triage"], usage: "triage [--json]", does: "try what reads messages by hand, on standard input", catalogue: Catalogue::Kept },
-    Listed { command: Command::Progress, names: &["progress"], usage: "progress", does: "try what reads progress notes by hand, on standard input", catalogue: Catalogue::Kept },
-    Listed { command: Command::Hook, names: &["hook"], usage: "hook <tool>", does: "run by a coding tool's own hooks, as its row names them", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Report, names: &["report"], usage: "report ...", does: "put any other agent on the radio from a script (see `airband report` with no arguments)", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Screen, names: &["screen"], usage: "screen ...", does: "run by the tower: read or answer a menu on an agent's console", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Hold, names: &["hold"], usage: "hold ...", does: "run by the tower: drive a coding tool's program it holds", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Version, names: &["version", "--version", "-V"], usage: "--version", does: "which version this is (`airband version --json`: and what it was built with)", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Wire, names: &["wire"], usage: "wire", does: "the protocols' schemas, headers, routes and key labels, as JSON (for the test suites)", catalogue: Catalogue::BuiltIn },
+    // Service & setup
+    Listed { command: Command::Start, group: Group::Service, names: &["start"], usage: "start [--no-start-at-login]", does: "install, start the tower, and show the code a phone scans when none is paired", catalogue: Catalogue::Kept },
+    Listed { command: Command::Setup, group: Group::Service, names: &["setup"], usage: "setup [--no-start] [--no-start-at-login]", does: "choose the coding tools and what reads, then install", catalogue: Catalogue::Fresh },
+    Listed { command: Command::Restart, group: Group::Service, names: &["restart"], usage: "restart", does: "restart the local background tower daemon", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Status, group: Group::Service, names: &["status"], usage: "status [--json]", does: "agents, and what is waiting to be heard (`--json`: as the tower's own page has it)", catalogue: Catalogue::Kept },
+    Listed { command: Command::Startup, group: Group::Service, names: &["startup"], usage: "startup [on | off]", does: "whether the tower starts each time you log in", catalogue: Catalogue::Kept },
+    Listed { command: Command::Install, group: Group::Service, names: &["install"], usage: "install [--no-start-at-login]", does: "add the hooks of the coding tools you use and start the tower", catalogue: Catalogue::Kept },
+    Listed { command: Command::Uninstall, group: Group::Service, names: &["uninstall"], usage: "uninstall", does: "remove hooks and stop the background service", catalogue: Catalogue::Kept },
+    Listed { command: Command::Update, group: Group::Service, names: &["update"], usage: "update [status | on | off | now]", does: "whether airband updates itself here (on unless turned off); now: check now", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Run, group: Group::Service, names: &["run"], usage: "run", does: "the tower itself, in the foreground (also with no command)", catalogue: Catalogue::Logged },
+
+    // Pairing & settings
+    Listed { command: Command::Pair, group: Group::Pairing, names: &["pair"], usage: "pair [name]", does: "print the link and QR code that pairs a phone (default name: phone)", catalogue: Catalogue::Kept },
+    Listed { command: Command::Unpair, group: Group::Pairing, names: &["unpair"], usage: "unpair <name>", does: "cut a paired radio off", catalogue: Catalogue::Kept },
+    Listed { command: Command::Accounts, group: Group::Pairing, names: &["accounts"], usage: "accounts", does: "the logins of a coding tool, and which one its agents run under", catalogue: Catalogue::Kept },
+    Listed { command: Command::Keys, group: Group::Pairing, names: &["keys"], usage: "keys [add <provider> | remove <name>]", does: "the keys you gave, one per provider", catalogue: Catalogue::Kept },
+    Listed { command: Command::Model, group: Group::Pairing, names: &["model"], usage: "model [<provider>]", does: "what reads your agents' messages (listening and voice are chosen on the phone)", catalogue: Catalogue::Fresh },
+    Listed { command: Command::Projects, group: Group::Pairing, names: &["projects"], usage: "projects [<folder>]", does: "the folder new projects are made and cloned in (~/airband unless set)", catalogue: Catalogue::Kept },
+    Listed { command: Command::Quick, group: Group::Pairing, names: &["quick"], usage: "quick [add | remove]", does: "the quick messages a phone offers", catalogue: Catalogue::Kept },
+    Listed { command: Command::Relay, group: Group::Pairing, names: &["relay"], usage: "relay <url> | off", does: "reach radios through this relay, or through none", catalogue: Catalogue::Kept },
+    Listed { command: Command::Lan, group: Group::Pairing, names: &["lan"], usage: "lan [on | off]", does: "whether a phone on the same network may reach this computer straight", catalogue: Catalogue::Kept },
+    Listed { command: Command::Resume, group: Group::Pairing, names: &["resume"], usage: "resume [on | off]", does: "whether the chats in your terminals come back after this computer restarts", catalogue: Catalogue::Kept },
+
+    // Chat & agents
+    Listed { command: Command::Radio, group: Group::Chat, names: &["radio"], usage: "radio [--link <pairing link>]", does: "a radio in this terminal: transmissions are printed, typed lines are replies", catalogue: Catalogue::Kept },
+    Listed { command: Command::Feed, group: Group::Chat, names: &["feed"], usage: "feed [--team <team> | --agent \"<callsign>\"] [--once] [--json]", does: "the chat in this terminal: every message, cut to a line or two", catalogue: Catalogue::Kept },
+    Listed { command: Command::Send, group: Group::Chat, names: &["send"], usage: "send \"@shop2 ...\" [--keep-trying [--json]]", does: "say something; @group and @all work too", catalogue: Catalogue::Kept },
+    Listed { command: Command::Launch, group: Group::Chat, names: &["launch"], usage: "launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task…]", does: "start a new chat in one of your teams (`airband status` lists them)", catalogue: Catalogue::Kept },
+    Listed { command: Command::Engine, group: Group::Chat, names: &["engine"], usage: "engine [on | off | run <agent> [words] | event <topic> [words] | recall <words>] [--json]", does: "the agents in airband's memory and their runs", catalogue: Catalogue::BuiltIn },
+
+    // Other computers
+    Listed { command: Command::Peers, group: Group::Peers, names: &["peers"], usage: "peers [off | on | start off | start on | move off | move on] [--json]", does: "your other computers and their agents", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Send, group: Group::Peers, names: &[], usage: "send <computer>/<agent> \"...\" [--wait] [--json]", does: "run by an agent: ask an agent on another of your computers (answered with a task)", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Task, group: Group::Peers, names: &["task"], usage: "task <task> [--wait] [--json]", does: "run by an agent: how a task it sent stands, and its answer", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Cancel, group: Group::Peers, names: &["cancel"], usage: "cancel <task>", does: "run by an agent: take back a task it sent", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Move, group: Group::Peers, names: &["move"], usage: "move <computer>/<agent> [--workspace] [--into <folder>] [--json]", does: "bring a session here from another computer (--workspace: branch and edits too)", catalogue: Catalogue::BuiltIn },
+
+    // Tools & plumbing
+    Listed { command: Command::Report, group: Group::Tools, names: &["report"], usage: "report ...", does: "put any other agent on the radio from a script (run `airband report` for usage)", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Triage, group: Group::Tools, names: &["triage"], usage: "triage [--json]", does: "try what reads messages by hand, on standard input", catalogue: Catalogue::Kept },
+    Listed { command: Command::Progress, group: Group::Tools, names: &["progress"], usage: "progress", does: "try what reads progress notes by hand, on standard input", catalogue: Catalogue::Kept },
+    Listed { command: Command::Mcp, group: Group::Tools, names: &["mcp"], usage: "mcp", does: "run by a coding tool: MCP server on standard input and output", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Hook, group: Group::Tools, names: &["hook"], usage: "hook <tool>", does: "run by a coding tool's own hooks, as its row names them", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Hold, group: Group::Tools, names: &["hold"], usage: "hold ...", does: "run by the tower: drive a coding tool's program it holds", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Screen, group: Group::Tools, names: &["screen"], usage: "screen ...", does: "run by the tower: read or answer a menu on an agent's console", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Catalog, group: Group::Tools, names: &["catalog"], usage: "catalog ...", does: "the catalog built into this program: export, sign, check, stamp", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Release, group: Group::Tools, names: &["release"], usage: "release ...", does: "the signed list of a release's files: list, sign, key, check", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Wire, group: Group::Tools, names: &["wire"], usage: "wire", does: "the protocols' schemas, headers, routes and key labels, as JSON", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Version, group: Group::Tools, names: &["version", "--version", "-V"], usage: "--version", does: "which version this is (`airband version --json`: and what it was built with)", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Help, group: Group::Tools, names: &["help", "--help", "-h"], usage: "help", does: "show this command summary", catalogue: Catalogue::BuiltIn },
 ];
+
+/// Organized help text listing every command by group.
+fn format_help() -> String {
+    const COL: usize = 36;
+    let mut out = format!("airband {} — one channel for every coding agent on this machine\n", env!("CARGO_PKG_VERSION"));
+    for group in Group::ALL {
+        out.push('\n');
+        out.push_str(group.title());
+        out.push_str(":\n");
+        for c in COMMANDS.iter().filter(|c| c.group == group) {
+            if c.usage.len() <= COL {
+                out.push_str(&format!("  airband {:<COL$}  {}\n", c.usage, c.does));
+            } else {
+                out.push_str(&format!("  airband {}\n{:indent$}{}\n", c.usage, "", c.does, indent = COL + 12));
+            }
+        }
+    }
+    out.trim_end().to_string()
+}
 
 /// The command these words call, if any; no words at all run the tower.
 fn command(first: Option<&str>) -> Result<&'static Listed, String> {
     let name = first.unwrap_or("run");
-    COMMANDS.iter().find(|c| c.names.contains(&name)).ok_or_else(|| {
-        let list: Vec<String> = COMMANDS.iter().map(|c| format!("  airband {:<34} {}", c.usage, c.does)).collect();
-        format!("unknown command \"{name}\". These are its commands:\n{}", list.join("\n"))
-    })
+    COMMANDS.iter().find(|c| c.names.contains(&name)).ok_or_else(|| format!("unknown command \"{name}\".\n\n{}", format_help()))
 }
 
 fn main() {
@@ -289,6 +342,10 @@ fn main() {
     let cfg = config::load;
     let result = match listed.command {
         Command::Version => version(rest),
+        Command::Help => {
+            println!("{}", format_help());
+            Ok(())
+        }
         Command::Hook => adapters::hook(rest.first().map(String::as_str)),
         // a script reads what came of it from the exit status alone (`report::Answer::code`)
         Command::Report => std::process::exit(adapters::report::exit_code(rest)),
@@ -311,6 +368,7 @@ fn main() {
         // what a new computer runs: start the tower, keep it running, and show the code a phone scans. What
         // reads, speaks and listens is chosen on the phone.
         Command::Start => words("start", rest, &[], &install::START_FLAGS).and_then(|w| install::start_flag(&w)).and_then(install::install).and_then(|()| commands::first_phone()),
+        Command::Restart => words("restart", rest, &[], &[]).and_then(|w| no_args("restart", &w)).and_then(|()| install::restart()),
         Command::Uninstall => install::uninstall(),
         Command::Status => words("status", rest, &[], &["--json"]).and_then(|w| cfg().map(|cfg| commands::status(&cfg, w.is_on("json")))),
         Command::Pair => words("pair", rest, &[], &[]).and_then(|w| one_at_most("pair", &w)).and_then(|name| cfg().and_then(|cfg| commands::pair(cfg, name.as_deref().unwrap_or("phone")))),
@@ -358,6 +416,15 @@ fn one_at_most(command: &str, w: &Words) -> Result<Option<String>, String> {
     }
 }
 
+/// Refuse stray positional arguments on a command that takes none.
+fn no_args(command: &str, w: &Words) -> Result<(), String> {
+    if w.rest.is_empty() && w.after.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("airband {command} takes no arguments"))
+    }
+}
+
 #[cfg(test)]
 mod words_tests {
     #[test]
@@ -384,9 +451,16 @@ mod words_tests {
             }
         }
         assert_eq!(super::command(None).unwrap().command, super::Command::Run);
-        // an unknown one lists every command, from the same list
+        // an unknown one lists every command, organized by group, from the same list
         let unknown = super::command(Some("strat")).map(|_| ()).unwrap_err();
         assert!(super::COMMANDS.iter().all(|c| unknown.contains(c.usage)), "{unknown}");
+        for group in super::Group::ALL {
+            assert!(unknown.contains(group.title()), "missing section header {}: {unknown}", group.title());
+        }
+        assert_eq!(super::command(Some("--help")).unwrap().command, super::Command::Help);
+        assert_eq!(super::command(Some("-h")).unwrap().command, super::Command::Help);
+        assert_eq!(super::command(Some("help")).unwrap().command, super::Command::Help);
+        assert_eq!(super::command(Some("restart")).unwrap().command, super::Command::Restart);
     }
 
     #[test]

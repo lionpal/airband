@@ -486,6 +486,95 @@ pub(crate) fn uninstall() -> Result<(), String> {
     Ok(())
 }
 
+/// Restart the local background tower daemon without touching hooks, settings, or login preference.
+pub(crate) fn restart() -> Result<(), String> {
+    let before_pid = current_tower_pid();
+    restart_service(before_pid)?;
+    if wait_for_restarted(before_pid) {
+        println!("airband restarted.");
+    } else {
+        println!("airband is restarting. Run `airband status` in a moment to verify.");
+    }
+    Ok(())
+}
+
+/// PID of the local tower if it is currently answering `/v1/alive`.
+fn current_tower_pid() -> Option<u32> {
+    let reach = config::reach().ok()??;
+    match crate::adapters::TowerHere::reached(&reach, std::time::Duration::from_secs(2)).alive() {
+        crate::update::guard::Said::Here(Some(alive)) => Some(alive.pid),
+        _ => None,
+    }
+}
+
+/// Wait briefly for the restarted tower to answer `/v1/alive` under a new PID.
+fn wait_for_restarted(before_pid: Option<u32>) -> bool {
+    let Ok(Some(reach)) = config::reach() else { return false };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if let crate::update::guard::Said::Here(Some(alive)) = crate::adapters::TowerHere::reached(&reach, std::time::Duration::from_secs(1)).alive()
+            && before_pid.is_none_or(|old| alive.pid != old)
+        {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn restart_service(_before_pid: Option<u32>) -> Result<(), String> {
+    let plist = [plist_path(), plist_not_at_login()].into_iter().find(|p| p.is_file()).ok_or_else(|| "airband is not installed as a background service. Run `airband start` first.".to_string())?;
+    let uid = unsafe { libc::getuid() };
+    let service = format!("gui/{uid}/{LABEL}");
+    let kicked = airband_io::child::command(crate::platform::LAUNCHCTL).args(["kickstart", "-k", &service]).output().map_err(|e| format!("could not run launchctl: {e}"))?;
+    if kicked.status.success() {
+        return Ok(());
+    }
+    let start = || airband_io::child::command(crate::platform::LAUNCHCTL).args(["bootstrap", &format!("gui/{uid}"), &plist.display().to_string()]).output().map_err(|e| e.to_string());
+    const TRIES: u32 = 8;
+    const APART: std::time::Duration = std::time::Duration::from_millis(500);
+    let mut out = start()?;
+    for _ in 0..TRIES {
+        if out.status.success() {
+            return Ok(());
+        }
+        std::thread::sleep(APART);
+        out = start()?;
+    }
+    Err(format!("airband could not be restarted: {}", String::from_utf8_lossy(&out.stderr).trim()))
+}
+
+#[cfg(target_os = "linux")]
+fn restart_service(_before_pid: Option<u32>) -> Result<(), String> {
+    if !unit_path().is_file() {
+        return Err("airband is not installed as a background service. Run `airband start` first.".into());
+    }
+    systemctl(&["reset-failed", UNIT]).ok();
+    systemctl(&["restart", UNIT]).map_err(|why| format!("airband could not be restarted: {why}"))
+}
+
+#[cfg(windows)]
+fn restart_service(before_pid: Option<u32>) -> Result<(), String> {
+    let task = task()?;
+    if schtasks(&["/Query", "/TN", &task]).is_err() {
+        return Err("airband is not installed in Windows Task Scheduler. Run `airband start` first.".into());
+    }
+    schtasks(&["/End", "/TN", &task]).ok();
+    let stop_by = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    if let Some(old_pid) = before_pid {
+        while std::time::Instant::now() < stop_by && crate::platform::started(old_pid).is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        if crate::platform::started(old_pid).is_some() {
+            crate::win::terminate(old_pid);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+    }
+    schtasks(&["/Run", "/TN", &task]).map_err(|why| format!("airband could not be restarted: {why}"))
+}
+
 /// Stop the tower and take away what starts it at login: one function of the same form on every system.
 #[cfg(target_os = "macos")]
 fn stop_at_login() -> Result<(), String> {
