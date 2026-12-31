@@ -469,11 +469,8 @@ pub(crate) mod tests {
 
     #[test]
     fn with_nothing_listening_the_command_does_it_itself() {
-        let port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().port()
-        };
+        // Port 1 is privileged and outside every OS's ephemeral range, so parallel tests binding :0 cannot claim it.
         let agent = airband_io::http::Client::new(Duration::from_secs(5));
-        assert!(matches!(by_tower(airband_io::http::call::<wire::at::Accounts>(&agent, &format!("http://127.0.0.1:{port}"), &[], None, &Default::default(), None)), ByTower::NotRunning));
+        assert!(matches!(by_tower(airband_io::http::call::<wire::at::Accounts>(&agent, "http://127.0.0.1:1", &[], None, &Default::default(), None)), ByTower::NotRunning));
     }
 }

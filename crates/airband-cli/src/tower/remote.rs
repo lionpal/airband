@@ -116,6 +116,7 @@ async fn send_with<T: Transport>(
     };
     match transport.open(target.clone()).await {
         OpenResult::Loaded(client) => {
+            clear_open_failures(id);
             if intake::record_and_take(app, AgentEvent::new(target.clone(), Event::Working)).is_err() {
                 release_waiting(app, id);
                 peers::wake(app, id);
@@ -206,6 +207,25 @@ pub(in crate::tower) fn wake_queued(app: &Arc<App>) {
     }
 }
 
+const MAX_OPEN_FAILURES: u32 = 3;
+
+static OPEN_FAILURES: std::sync::Mutex<Vec<(String, u32)>> = std::sync::Mutex::new(Vec::new());
+
+fn record_open_failure(id: &str) -> u32 {
+    let mut failures = crate::lock::held(&OPEN_FAILURES);
+    if let Some((_, count)) = failures.iter_mut().find(|(entry, _)| entry == id) {
+        *count = count.saturating_add(1);
+        *count
+    } else {
+        failures.push((id.to_string(), 1));
+        1
+    }
+}
+
+fn clear_open_failures(id: &str) {
+    crate::lock::held(&OPEN_FAILURES).retain(|(entry, _)| entry != id);
+}
+
 static DRAINING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 struct DrainGuard(String);
@@ -262,6 +282,7 @@ async fn flush_once<T: Transport>(app: &Arc<App>, transport: &T, id: &str) -> Fl
     }
     match transport.open(target.clone()).await {
         OpenResult::Loaded(client) => {
+            clear_open_failures(id);
             {
                 let mut inner = app.change();
                 inner.accept_mail(id, &receipt, now_ms());
@@ -280,16 +301,35 @@ async fn flush_once<T: Transport>(app: &Arc<App>, transport: &T, id: &str) -> Fl
             Flush::Started
         }
         OpenResult::Busy => {
+            clear_open_failures(id);
             let mut inner = app.change();
             inner.return_mail(id, &receipt);
             inner.tell();
             Flush::Retry
         }
         OpenResult::Failed(why) => {
-            log(format!("{}: could not deliver queued message to remote conversation: {why}", short_id(id)));
-            let mut inner = app.change();
-            inner.return_mail(id, &receipt);
-            inner.tell();
+            let attempts = record_open_failure(id);
+            if attempts >= MAX_OPEN_FAILURES {
+                clear_open_failures(id);
+                log(format!("{}: giving up on queued remote message after {attempts} failed attempts: {why}", short_id(id)));
+                let mut inner = app.change();
+                inner.fail_remote_mail(id, &receipt);
+                intake::enqueue(
+                    &mut inner,
+                    id,
+                    true,
+                    format!("Could not deliver your queued message: {why}. You can send it again once the conversation is available."),
+                    Some(Kind::Fyi),
+                    Vec::new(),
+                    None,
+                );
+                inner.tell();
+            } else {
+                log(format!("{}: could not deliver queued message to remote conversation (attempt {attempts}/{MAX_OPEN_FAILURES}): {why}", short_id(id)));
+                let mut inner = app.change();
+                inner.return_mail(id, &receipt);
+                inner.tell();
+            }
             Flush::Failed
         }
     }
@@ -452,5 +492,41 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(crate::lock::held(&transport.sent).as_slice(), ["From the phone.\n\nafter peer"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn failed_remote_open_gives_up_after_three_tries_keeps_message_marked_undelivered_and_notifies_chat() {
+        let app = crate::tower::http::tests::app(&format!("remote-cap-{}", config::random_hex(4)));
+        let id = remote_session(&app);
+        let transport = FakeTransport::new(FakeMode::Busy);
+        assert_eq!(send_with(&app, &transport, &id, "m1", "please check", "From the phone.\n\nplease check").await.unwrap(), Sent::Queued);
+        {
+            let mut inner = app.change();
+            let s = inner.find(&id).unwrap().clone();
+            let mut entry = Entry::his("m1".into(), &[s], "please check".into());
+            entry.held = Some(Held::Queued);
+            inner.record(entry);
+        }
+
+        transport.set(FakeMode::Failed(agy::UNAVAILABLE));
+        for attempt in 1..MAX_OPEN_FAILURES {
+            assert_eq!(flush_once(&app, &transport, &id).await, Flush::Failed, "attempt {attempt}");
+            assert_eq!(app.read().find(&id).unwrap().queue.len(), 1);
+            assert_eq!(app.read().log.iter().find(|e| e.id == "m1").unwrap().held, Some(Held::Queued));
+        }
+
+        // Final failed attempt gives up, keeps the user's message visible as TurnedAway (not delivered), and posts a notice.
+        assert_eq!(flush_once(&app, &transport, &id).await, Flush::Failed);
+        assert!(app.read().find(&id).unwrap().queue.is_empty());
+        assert!(app.read().find(&id).unwrap().waiting);
+        let msg = app.read().log.iter().find(|e| e.id == "m1").cloned().expect("user message stays visible");
+        assert_eq!(msg.full, "please check");
+        assert_eq!(msg.held, Some(Held::TurnedAway));
+        assert_eq!(msg.seen, None);
+        assert_eq!(app.read().message(&msg).delivery, airband_core::radio::Delivery::Cancelled);
+        assert!(app.read().log.iter().any(|e| e.agent.as_deref() == Some(id.as_str()) && e.full.contains(agy::UNAVAILABLE)));
+
+        // Further drains do nothing.
+        assert_eq!(flush_once(&app, &transport, &id).await, Flush::Skip);
     }
 }

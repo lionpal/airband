@@ -194,6 +194,19 @@ impl Inner {
         }
     }
 
+    /// Give up on a queued remote-conversation batch after repeated open failures: keep the user's lines
+    /// visible in the chat marked as not delivered (`Held::TurnedAway`) and restore the session to waiting.
+    pub(in crate::tower) fn fail_remote_mail(&mut self, id: &str, receipt: &str) -> bool {
+        let Some(batch) = self.matching_mail(id, receipt) else { return false };
+        if let Some(s) = self.session(id) {
+            s.waiting = true;
+        }
+        for q in batch.lines {
+            self.finish_line(&q.line, Some(Held::TurnedAway), None);
+        }
+        true
+    }
+
     fn matching_mail(&mut self, id: &str, receipt: &str) -> Option<Batch> {
         self.mail.sending.get(id).filter(|b| b.receipt == receipt)?;
         self.mail.sending.remove(id)

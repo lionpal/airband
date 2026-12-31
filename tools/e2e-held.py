@@ -334,7 +334,7 @@ with Suite("held") as s:
         s.check("he can stop it, at once", call("Stop", {"agent": me["id"]})[1] == {} and until(lambda: [m for m in from_it() if m["text"] == "Stopped part way."], 10), [m["text"] for m in from_it()])
         s.check("what was still waiting is then given to it, and what he took back is not", until(lambda: arrived()[-1:] == ["SECOND afterthought"]) and "FIRST afterthought" not in arrived(), arrived())
         s.check("and his message no longer says it is waiting", until(lambda: not mine(second).get("queued")), mine(second))
-        until(lambda: agent()["state"] != "working")
+        until(lambda: [m for m in from_it() if m["text"] == answer("SECOND afterthought")] and agent()["state"] != "working", 10)
         s.check("one that is doing nothing cannot be stopped", wire.refusal(call("Stop", {"agent": me["id"]})[1]))
         say("@shop1 work 2 on a short job")
         until(lambda: agent()["state"] == "working")
