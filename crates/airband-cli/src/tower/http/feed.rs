@@ -128,7 +128,7 @@ pub(super) async fn reads(State(app): State<Arc<App>>, Sent(wanted): Sent<at::Re
 /// which everything it does waits on.
 pub(super) async fn alive(State(app): State<Arc<App>>) -> Json<Alive> {
     app.change().unkept();
-    let _ = app.db(|store| store.ping()).await;
+    app.db(|store| store.ping()).await.ok();
     Json(Alive { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() })
 }
 
@@ -176,11 +176,20 @@ mod tests {
     #[tokio::test]
     async fn alive_waits_for_the_database_to_answer() {
         let app = super::super::tests::app_with("alive-db", serde_json::json!({}));
-        let busy = app.store.hold();
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let (free_tx, free_rx) = std::sync::mpsc::channel();
+        let holder = app.clone();
+        let thread = std::thread::spawn(move || {
+            let _busy = holder.store.hold();
+            held_tx.send(()).unwrap();
+            free_rx.recv().ok();
+        });
+        held_rx.recv().unwrap();
         let task = tokio::spawn(alive(State(app.clone())));
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(!task.is_finished(), "alive must block while the database lock is held");
-        drop(busy);
+        free_tx.send(()).unwrap();
+        thread.join().unwrap();
         let Json(got) = tokio::time::timeout(Duration::from_secs(2), task).await.expect("answered once db freed").unwrap();
         assert_eq!(got.version, env!("CARGO_PKG_VERSION"));
         assert_eq!(got.pid, std::process::id());

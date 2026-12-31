@@ -765,7 +765,7 @@ impl Store {
         let last = self.replays_pruned_at.load(std::sync::atomic::Ordering::Relaxed);
         if now.saturating_sub(last) >= 60_000 {
             self.replays_pruned_at.store(now, std::sync::atomic::Ordering::Relaxed);
-            let _ = db.execute("delete from replays where at < ?1", params![cutoff]);
+            Self::warn("pruning replays", db.execute("delete from replays where at < ?1", params![cutoff]));
         }
         Ok(first)
     }
