@@ -10,12 +10,93 @@ import SwiftUI
 import UIKit
 #endif
 
+/// Decoded frames and per-frame delays of an animated GIF (or other multi-frame image), kept under a bounded
+/// memory budget so animated pictures play smoothly in both the strip and full-screen viewer on iOS and macOS.
+final class AnimatedPicture: @unchecked Sendable {
+    let frames: [UIImage]
+    let delays: [TimeInterval]
+    let totalDuration: TimeInterval
+    let cost: Int
+
+    init(frames: [UIImage], delays: [TimeInterval], cost: Int) {
+        self.frames = frames
+        self.delays = delays
+        self.totalDuration = max(0.05, delays.reduce(0, +))
+        self.cost = cost
+    }
+
+    func frame(at elapsed: TimeInterval) -> UIImage {
+        guard frames.count > 1 else { return frames[0] }
+        var t = elapsed.truncatingRemainder(dividingBy: totalDuration)
+        if t < 0 { t += totalDuration }
+        for (i, d) in delays.enumerated() {
+            if t < d { return frames[i] }
+            t -= d
+        }
+        return frames.last ?? frames[0]
+    }
+}
+
 enum PictureLoader {
     private static let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
         c.totalCostLimit = 24 * 1024 * 1024
         return c
     }()
+
+    private static let animatedCache: NSCache<NSString, AnimatedPicture> = {
+        let c = NSCache<NSString, AnimatedPicture>()
+        c.totalCostLimit = 32 * 1024 * 1024
+        return c
+    }()
+
+    /// Decode a multi-frame animated image (such as an animated GIF) no larger than `side` pixels on its long side.
+    /// Returns `nil` for single-frame static images so they stay on the fast `image(_:side:)` path.
+    static func animated(_ path: String, side: CGFloat) -> AnimatedPicture? {
+        let cappedSide = min(side, 960)
+        let key = "\(path)#anim#\(Int(cappedSide))" as NSString
+        if let hit = animatedCache.object(forKey: key) { return hit }
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        guard count > 1 else { return nil }
+        let maxFrames = 180
+        let step = max(1, (count + maxFrames - 1) / maxFrames)
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: cappedSide,
+        ]
+        var frames: [UIImage] = []
+        var delays: [TimeInterval] = []
+        var totalCost = 0
+        var i = 0
+        while i < count {
+            if let cg = CGImageSourceCreateThumbnailAtIndex(source, i, options as CFDictionary) {
+                frames.append(UIImage(cgImage: cg))
+                var delay = frameDelay(source, index: i) * Double(step)
+                if delay < 0.02 { delay = 0.1 }
+                delays.append(delay)
+                totalCost += cg.bytesPerRow * cg.height
+            }
+            i += step
+        }
+        guard frames.count > 1 else { return nil }
+        let anim = AnimatedPicture(frames: frames, delays: delays, cost: totalCost)
+        animatedCache.setObject(anim, forKey: key, cost: totalCost)
+        return anim
+    }
+
+    private static func frameDelay(_ source: CGImageSource, index: Int) -> TimeInterval {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else { return 0.1 }
+        if let gif = props[kCGImagePropertyGIFDictionary] as? [CFString: Any] {
+            if let unclamped = gif[kCGImagePropertyGIFUnclampedDelayTime] as? TimeInterval, unclamped >= 0.02 { return unclamped }
+            if let clamped = gif[kCGImagePropertyGIFDelayTime] as? TimeInterval, clamped >= 0.02 { return clamped }
+        }
+        if let webp = props[kCGImagePropertyWebPDictionary] as? [CFString: Any] {
+            if let unclamped = webp[kCGImagePropertyWebPUnclampedDelayTime] as? TimeInterval, unclamped >= 0.02 { return unclamped }
+            if let clamped = webp[kCGImagePropertyWebPDelayTime] as? TimeInterval, clamped >= 0.02 { return clamped }
+        }
+        return 0.1
+    }
 
     /// The picture in this file, decoded no larger than `side` pixels on its long side.
     static func image(_ path: String, side: CGFloat) -> UIImage? {
@@ -78,10 +159,18 @@ struct PictureImage: View {
     var full = false
     @State private var fetchedPath: String?
     @State private var image: UIImage?
+    @State private var animated: AnimatedPicture?
+    @State private var started = Date()
 
     var body: some View {
         ZStack {
-            if let image {
+            if let animated {
+                TimelineView(.periodic(from: started, by: 1.0 / 30.0)) { context in
+                    Image(uiImage: animated.frame(at: context.date.timeIntervalSince(started)))
+                        .resizable()
+                        .aspectRatio(contentMode: fill ? .fill : .fit)
+                }
+            } else if let image {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
             } else {
                 Palette.raised
@@ -100,9 +189,14 @@ struct PictureImage: View {
         .task(id: [p.onPhone, fetchedPath]) {
             let (here, fetched, side, full) = (p.onPhone, fetchedPath, side, full)
             guard here != nil || fetched != nil else { return }
-            image = await Task.detached(priority: .userInitiated) {
-                (full ? PictureLoader.sharper(here, fetched) : here ?? fetched).flatMap { PictureLoader.image($0, side: side) }
+            let loaded: (AnimatedPicture?, UIImage?) = await Task.detached(priority: .userInitiated) {
+                guard let path = full ? PictureLoader.sharper(here, fetched) : here ?? fetched else { return (nil, nil) }
+                if let anim = PictureLoader.animated(path, side: side) { return (anim, nil) }
+                return (nil, PictureLoader.image(path, side: side))
             }.value
+            animated = loaded.0
+            image = loaded.1
+            if loaded.0 != nil { started = Date() }
         }
     }
 }

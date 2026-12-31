@@ -24,6 +24,8 @@ const QUALITY: u8 = 90;
 /// Said in each copy's id, so a picture first kept by a tower that made smaller copies is made again, and never
 /// found as the small one a phone already has under the old id.
 const MADE_AS: &str = "4096/90";
+/// Distinct version tag for GIF inputs so previously flattened static copies re-keep as animated GIFs.
+const MADE_AS_GIF: &str = "4096/90/gif";
 
 /// A picture an agent touched since it last spoke.
 #[derive(Clone, Serialize, Deserialize)]
@@ -52,10 +54,8 @@ pub(super) fn keep(path: &Path) -> Option<Picture> {
 pub(super) fn copy_id(path: &Path) -> Option<String> {
     let meta = airband_io::files::metadata(path).ok().filter(|m| m.is_file() && m.len() <= TOO_LARGE)?;
     let modified = crate::adapters::written(path)?;
-    let digest = Sha256::digest(format!("{MADE_AS}
-{}
-{}
-{modified}", path.display(), meta.len()));
+    let made = if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("gif")) { MADE_AS_GIF } else { MADE_AS };
+    let digest = Sha256::digest(format!("{made}\n{}\n{}\n{modified}", path.display(), meta.len()));
     Some(airband_core::encode::hex(&digest[..12]))
 }
 
@@ -69,8 +69,9 @@ fn keep_bytes(bytes: &[u8]) -> Option<Picture> {
     if bytes.len() as u64 > TOO_LARGE {
         return None;
     }
+    let made = if bytes.starts_with(b"GIF8") { MADE_AS_GIF } else { MADE_AS };
     let mut digest = Sha256::new();
-    digest.update(MADE_AS);
+    digest.update(made);
     digest.update(bytes);
     keep_as(airband_core::encode::hex(&digest.finalize()[..12]), || Some(bytes.to_vec()))
 }
@@ -78,9 +79,9 @@ fn keep_bytes(bytes: &[u8]) -> Option<Picture> {
 /// The copy kept under `id`: the one already there, or one made now from the picture `read` gives.
 fn keep_as(id: String, read: impl FnOnce() -> Option<Vec<u8>>) -> Option<Picture> {
     let out = file(&id)?;
-    // seen before: read its size from the copy's header and not the whole picture
+    // seen before: read its size from the copy's header, sniffing bytes so animated GIFs cached under `.jpg` read cleanly
     if let Ok(kept) = airband_io::files::metadata(&out) {
-        let (width, height) = image::image_dimensions(&out).ok()?;
+        let (width, height) = ImageReader::open(&out).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?;
         return Some(Picture { id, width, height, bytes: kept.len() as u32, video: None });
     }
     let original = read()?;
@@ -89,17 +90,28 @@ fn keep_as(id: String, read: impl FnOnce() -> Option<Vec<u8>>) -> Option<Picture
     Some(Picture { id, width, height, bytes: bytes.len() as u32, video: None })
 }
 
-/// The copy of a picture, as JPEG, and how wide and tall it shows. A JPEG already small enough and upright is
-/// itself, byte for byte. Anything else (larger, turned by what the camera wrote, or another kind: PNG, GIF,
-/// WebP) is turned upright and made no larger than [`LONG_SIDE`]: the copy says nothing of how it was held, so
-/// every app shows it the same way up, and its width and height are the ones he sees.
+/// Whether `original` is a valid GIF containing more than one frame.
+fn is_animated_gif(original: &[u8]) -> bool {
+    use image::AnimationDecoder;
+    let Ok(decoder) = image::codecs::gif::GifDecoder::new(Cursor::new(original)) else { return false };
+    let mut frames = decoder.into_frames();
+    matches!((frames.next(), frames.next()), (Some(Ok(_)), Some(Ok(_))))
+}
+
+/// The copy of a picture, as JPEG (or as-is for an animated GIF within size limits), and how wide and tall it
+/// shows. A JPEG already small enough and upright is kept byte for byte; an animated GIF within the same limits
+/// is also kept byte for byte so clients can play its frames. Anything else (larger, rotated, or static PNG, GIF,
+/// WebP) is turned upright and made no larger than [`LONG_SIDE`], encoded as JPEG.
 fn copy_of(original: &[u8]) -> Option<(std::borrow::Cow<'_, [u8]>, u32, u32)> {
     let reader = ImageReader::new(Cursor::new(original)).with_guessed_format().ok()?;
-    let jpeg = reader.format() == Some(ImageFormat::Jpeg);
+    let format = reader.format();
     let mut decoder = reader.into_decoder().ok()?;
     let (width, height) = decoder.dimensions();
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    if jpeg && width.max(height) <= LONG_SIDE && orientation == Orientation::NoTransforms && original.len() <= KEPT_AS_IT_CAME {
+    if format == Some(ImageFormat::Jpeg) && width.max(height) <= LONG_SIDE && orientation == Orientation::NoTransforms && original.len() <= KEPT_AS_IT_CAME {
+        return Some((original.into(), width, height));
+    }
+    if format == Some(ImageFormat::Gif) && width.max(height) <= LONG_SIDE && original.len() <= KEPT_AS_IT_CAME && is_animated_gif(original) {
         return Some((original.into(), width, height));
     }
     let mut img = DynamicImage::from_decoder(decoder).ok()?;
@@ -458,6 +470,28 @@ mod tests {
         // a HEIC is not read on this computer (the phone sends its photos as JPEG), nor is what is no picture
         assert!(keep_bytes(b"   ftypheic    mif1heic and the rest of a HEIC").is_none());
         assert!(keep_bytes(b"not a picture").is_none());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn an_animated_gif_is_kept_as_gif_byte_for_byte_and_reused_from_cache() {
+        let home = home("animated-gif");
+        let mut gif = Vec::new();
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(&mut gif);
+            let f1 = image::Frame::new(image::RgbaImage::from_pixel(40, 24, image::Rgba([255, 0, 0, 255])));
+            let f2 = image::Frame::new(image::RgbaImage::from_pixel(40, 24, image::Rgba([0, 0, 255, 255])));
+            enc.encode_frames([f1, f2]).unwrap();
+        }
+        let p = keep_bytes(&gif).expect("animated gif was kept");
+        assert_eq!((p.width, p.height, p.bytes as usize), (40, 24, gif.len()));
+        let copy = kept(&p);
+        assert_eq!(copy, gif);
+        assert_eq!(format_of(&copy), Some(ImageFormat::Gif));
+        assert!(is_animated_gif(&copy));
+        // Second call hits the cached file and reads dimensions by magic bytes even though the cache filename ends in .jpg.
+        let p2 = keep_bytes(&gif).expect("cached animated gif was reused");
+        assert_eq!(p2, p);
         let _ = std::fs::remove_dir_all(home);
     }
 
