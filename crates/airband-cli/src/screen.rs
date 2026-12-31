@@ -489,7 +489,7 @@ mod tests {
         let mut menu = None;
         for _ in 0..50 {
             menu = read(&screen).ok().and_then(|l| menu_in(&l));
-            if menu.is_some() {
+            if menu.as_ref().is_some_and(|m| m.options.len() == 3) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -513,7 +513,7 @@ mod tests {
         let mut menu = None;
         for _ in 0..50 {
             menu = read(&screen).ok().and_then(|l| menu_in(&l));
-            if menu.is_some() {
+            if menu.as_ref().is_some_and(|m| m.options.len() == 3) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
