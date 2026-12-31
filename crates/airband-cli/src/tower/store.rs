@@ -43,6 +43,8 @@ pub(crate) struct Store {
     spool: std::path::PathBuf,
     /// What that file held when the tower started and could not be written then either: the writer starts with it.
     pending: Mutex<Option<Batch>>,
+    /// When expired rows in `replays` were last pruned (milliseconds since 1970).
+    replays_pruned_at: std::sync::atomic::AtomicU64,
 }
 
 /// What `-unwritten.json` holds: a change to the state the database refused, as the writer last held it.
@@ -264,13 +266,16 @@ impl Store {
         }
         db.execute_batch(&format!(
             "pragma journal_mode = wal;
-             pragma cache_size = -256;
+             pragma synchronous = normal;
+             pragma busy_timeout = 5000;
+             pragma cache_size = -16384;
              {messages};
              create table if not exists events (n integer primary key autoincrement, at integer not null, agent text not null, harness text not null, event text not null, agent_doc text);
              create table if not exists receipts (id text primary key, at integer not null, reply text, intended text);
              create table if not exists deliveries (n integer primary key autoincrement, at integer not null, message text not null, callsign text not null, ok integer not null, error text, utterance text, agent text);
              create table if not exists state (key text primary key, value text not null);
              create table if not exists replays (id text primary key, at integer not null);
+             create index if not exists replays_at on replays (at);
              create table if not exists tower_here (one integer primary key check (one = 1), id text not null, machine text not null);
              create table if not exists schedules (id text primary key, doc text not null);
              create table if not exists runs (id text primary key, schedule text not null, at integer not null, doc text not null);
@@ -306,7 +311,7 @@ impl Store {
         }
         // its log and index are there now that it has been written to
         Store::private(path)?;
-        let store = Store { db: Mutex::new(db), spool: airband_io::files::beside(path, "-unwritten.json"), pending: Mutex::new(None) };
+        let store = Store { db: Mutex::new(db), spool: airband_io::files::beside(path, "-unwritten.json"), pending: Mutex::new(None), replays_pruned_at: std::sync::atomic::AtomicU64::new(0) };
         store.recover();
         Ok(store)
     }
@@ -433,6 +438,7 @@ impl Store {
             given: Self::kept(&db, "given")?,
             team_choices: Self::kept(&db, "team_choices")?,
             elsewhere: Self::kept(&db, "elsewhere")?,
+            session_commands: Self::kept(&db, "session_commands")?,
         };
         Ok((saved, Self::messages(&db, keep)))
     }
@@ -747,9 +753,26 @@ impl Store {
     /// across restarts, so a recorded request played back after the tower started again is still dropped. An
     /// error says it could not be checked: the request is not run, since it could be a second time.
     pub(super) fn first_time(&self, id: &str, now: u64, keep_ms: u64) -> Result<bool, String> {
+        let cutoff = now.saturating_sub(keep_ms) as i64;
         let db = crate::lock::held(&self.db);
-        db.execute("delete from replays where at < ?1", params![now.saturating_sub(keep_ms) as i64]).map_err(|e| e.to_string())?;
-        db.execute("insert into replays (id, at) values (?1, ?2) on conflict (id) do nothing", params![id, now as i64]).map(|n| n == 1).map_err(|e| e.to_string())
+        let first = db
+            .execute(
+                "insert into replays (id, at) values (?1, ?2) on conflict (id) do update set at = excluded.at where replays.at < ?3",
+                params![id, now as i64, cutoff],
+            )
+            .map(|n| n == 1)
+            .map_err(|e| e.to_string())?;
+        let last = self.replays_pruned_at.load(std::sync::atomic::Ordering::Relaxed);
+        if now.saturating_sub(last) >= 60_000 {
+            self.replays_pruned_at.store(now, std::sync::atomic::Ordering::Relaxed);
+            let _ = db.execute("delete from replays where at < ?1", params![cutoff]);
+        }
+        Ok(first)
+    }
+
+    /// Verify the database connection is unlocked and answering (for `/v1/alive`).
+    pub(super) fn ping(&self) -> Result<(), String> {
+        crate::lock::held(&self.db).query_row("select 1", [], |_| Ok(())).map_err(|e| e.to_string())
     }
 
     /// The id this computer pulls from the relay under: the one kept, when it was made on this machine

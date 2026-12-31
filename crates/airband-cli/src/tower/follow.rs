@@ -41,7 +41,7 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery, versio
         let mut inner = app.change();
         // never past what exists: a count from another tower's chat says nothing about this one's
         let has = since.min(inner.rev());
-        let call = inner.call(radio);
+        let call = inner.unkept().call(radio);
         if call.presence.showing_chat() {
             call.has = call.has.max(has);
             // what it now has on screen is not sent to it again in newer words

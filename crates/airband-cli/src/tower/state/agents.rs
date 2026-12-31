@@ -11,6 +11,15 @@ pub(in crate::tower) const TAKES_IN_WITHIN_MS: u64 = 45_000;
 /// A radio not heard from for this long has nothing worth keeping: it is let go.
 const RADIO_KEPT_FOR: Duration = Duration::from_secs(86_400);
 
+/// Single-pass lookup over `Inner::log` and `Inner::permits` used by bulk roster/asking/stalled queries.
+struct AgentLogIndex<'a> {
+    last_said: HashMap<&'a str, &'a Entry>,
+    last_any: HashMap<&'a str, &'a Entry>,
+    pending_transfer: HashMap<&'a str, &'a Entry>,
+    has_open: HashSet<&'a str>,
+    nonblocking: HashSet<&'a str>,
+}
+
 impl Inner {
     /// Ownership comes from the approved definition bound to the session. Callsigns
     /// can be renamed or shared by several sessions and do not establish parentage.
@@ -447,6 +456,10 @@ impl Inner {
     pub(in crate::tower) fn due_to_take_in(&self, now: u64) -> Vec<Agent> {
         self.sessions.iter().filter(|s| s.handed_at != 0 && s.active_at < s.handed_at && now.saturating_sub(s.handed_at) >= TAKES_IN_WITHIN_MS).map(|s| s.agent.clone()).collect()
     }
+    /// Whether [`Inner::not_taking_in`] has any session to update at `now`.
+    pub(in crate::tower) fn has_not_taking_in(&self, now: u64) -> bool {
+        self.sessions.iter().any(|s| s.handed_at != 0 && (s.active_at >= s.handed_at || now.saturating_sub(s.handed_at) >= TAKES_IN_WITHIN_MS))
+    }
     /// The agents his words were handed to while they waited between turns that nothing has been heard from in
     /// the [`TAKES_IN_WITHIN_MS`] since: a session between turns starts one on his words at once, so something
     /// on its screen holds it, as a menu of its tool's or a question no hook tells of. Each is waiting again, and
@@ -527,10 +540,95 @@ impl Inner {
     fn roster_state(&self, s: &Session, open: &HashSet<String>, now: u64) -> AgentState {
         if !s.calling && self.quiet_turn(s, open, now) { AgentState::Stalled } else { self.state_at(s, open, now) }
     }
+    /// Single-pass index over `self.log` and `self.permits` so bulk roster/asking/stalled queries are
+    /// O(sessions + log) instead of O(sessions * log).
+    fn agent_log_index<'a>(&'a self, open: &HashSet<String>) -> AgentLogIndex<'a> {
+        let mut last_said: HashMap<&'a str, &'a Entry> = HashMap::new();
+        let mut last_any: HashMap<&'a str, &'a Entry> = HashMap::new();
+        let mut pending_transfer: HashMap<&'a str, &'a Entry> = HashMap::new();
+        let mut has_open: HashSet<&'a str> = HashSet::new();
+        let check_transfer = !open.is_empty() && self.permits.values().any(|p| p.asker.is_some() && p.decided.is_none());
+        let nonblocking: HashSet<&'a str> = self.permits.values().filter(|p| p.question == Some(airband_core::agent::QuestionBehavior::Nonblocking)).map(|p| p.entry.as_str()).collect();
+        for e in self.log.iter().rev() {
+            let Some(agent) = e.agent.as_deref() else { continue };
+            last_any.entry(agent).or_insert(e);
+            if e.secret_send.is_none() && e.kind != Some(Kind::Fyi) {
+                last_said.entry(agent).or_insert(e);
+            }
+            if check_transfer && e.secret_send.is_some() && open.contains(&e.id) {
+                pending_transfer.entry(agent).or_insert(e);
+            }
+            if !open.is_empty() && open.contains(&e.id) {
+                has_open.insert(agent);
+            }
+        }
+        AgentLogIndex { last_said, last_any, pending_transfer, has_open, nonblocking }
+    }
+    fn stuck_on_a_closed_request_with(&self, s: &Session, idx: &AgentLogIndex<'_>) -> bool {
+        if s.agent.deliver != Some(Deliver::Held) {
+            return false;
+        }
+        let Some(e) = idx.last_said.get(s.agent.id.as_str()).copied() else { return false };
+        let unanswered = e.kind == Some(Kind::Stalled) && e.notice || e.leave.as_ref().and_then(|r| r.ended).is_some_and(|how| matches!(how, airband_core::radio::RequestEnded::AtKeyboard | airband_core::radio::RequestEnded::Gone | airband_core::radio::RequestEnded::TowerRestarted));
+        let went_on = s.active_at > e.at.saturating_add(60_000);
+        unanswered && !went_on
+    }
+    fn state_at_with(&self, s: &Session, open: &HashSet<String>, now: u64, idx: &AgentLogIndex<'_>) -> AgentState {
+        let lately = |at: u64| at != 0 && now.saturating_sub(at) < ACTIVE_FOR_MS;
+        if self.stuck_on_a_closed_request_with(s, idx) {
+            return AgentState::Stalled;
+        }
+        let last_said = idx.last_said.get(s.agent.id.as_str()).copied();
+        if s.at_keyboard.is_some() || idx.pending_transfer.contains_key(s.agent.id.as_str())
+            || (!s.waiting && !open.is_empty() && last_said.is_some_and(|e| {
+                !e.background && e.account.is_none() && e.kind == Some(Kind::NeedsYou) && open.contains(&e.id)
+                    && !idx.nonblocking.contains(e.id.as_str())
+            }))
+        {
+            return AgentState::Asking;
+        }
+        if !s.waiting && s.holder_missing && s.agent.deliver == Some(Deliver::Held) {
+            return if s.helpers > 0 && lately(s.helper_at) { AgentState::Working } else { AgentState::Stalled };
+        }
+        if !s.waiting {
+            let held = s.agent.deliver == Some(Deliver::Held);
+            return if held || s.calling || lately(s.active_at) || lately(s.helper_at) { AgentState::Working } else { AgentState::Idle };
+        }
+        if s.helpers > 0 && lately(s.helper_at) {
+            return AgentState::Working;
+        }
+        if let Some(e) = idx.last_any.get(s.agent.id.as_str()).copied().filter(|e| e.background) {
+            let heard = s.active_at.max(s.helper_at);
+            return if heard > e.at && lately(heard) {
+                AgentState::Working
+            } else if now.saturating_sub(e.at) < STILL_ITS_OWN_WORK_MS {
+                AgentState::Idle
+            } else {
+                AgentState::Stalled
+            };
+        }
+        match last_said {
+            Some(e) if open.contains(&e.id) => AgentState::Asking,
+            Some(e) if e.kind == Some(Kind::Stalled) => AgentState::Stalled,
+            _ => AgentState::Idle,
+        }
+    }
+    fn quiet_turn_with(&self, s: &Session, open: &HashSet<String>, now: u64, idx: &AgentLogIndex<'_>) -> bool {
+        let heard = s.active_at.max(s.helper_at);
+        !s.waiting && s.agent.deliver == Some(Deliver::Held)
+            && heard != 0 && now.saturating_sub(heard) >= 60 * 60 * 1000
+            && !self.restarting.contains(&s.agent.id)
+            && self.state_at_with(s, open, now, idx) == AgentState::Working
+            && (open.is_empty() || !idx.has_open.contains(s.agent.id.as_str()))
+    }
+    fn roster_state_with(&self, s: &Session, open: &HashSet<String>, now: u64, idx: &AgentLogIndex<'_>) -> AgentState {
+        if !s.calling && self.quiet_turn_with(s, open, now, idx) { AgentState::Stalled } else { self.state_at_with(s, open, now, idx) }
+    }
     /// The agents that have stopped without finishing or asking: the ones a poke is for.
     /// Excludes archived, hidden, and delegated worker agents that report to another agent.
     pub(in crate::tower) fn stalled(&self) -> Vec<Session> {
         let open = self.open_ids();
+        let idx = self.agent_log_index(&open);
         let now = now_ms();
         self.sessions
             .iter()
@@ -541,7 +639,7 @@ impl Inner {
                     && !s.holder_missing
                     && self.can_ping_user(&s.agent.id)
                     && self.effective_parent(&s.agent.id).is_none()
-                    && self.state_at(s, &open, now) == AgentState::Stalled
+                    && self.state_at_with(s, &open, now, &idx) == AgentState::Stalled
             })
             .cloned()
             .collect()
@@ -550,6 +648,8 @@ impl Inner {
     /// asks in: what his phone's icon badge counts. One he put away or delegated to a lead is left out, as the phone leaves it out.
     pub(in crate::tower) fn asking(&self) -> BTreeMap<String, String> {
         let open = self.open_ids();
+        let idx = self.agent_log_index(&open);
+        let now = now_ms();
         self.sessions
             .iter()
             .filter(|s| {
@@ -557,15 +657,16 @@ impl Inner {
                     && !self.is_hidden(Some(&s.agent.id))
                     && self.can_ping_user(&s.agent.id)
                     && self.effective_parent(&s.agent.id).is_none()
-                    && self.state_of(s, &open) == AgentState::Asking
+                    && self.roster_state_with(s, &open, now, &idx) == AgentState::Asking
             })
-            .filter_map(|s| self.pending_transfer(&s.agent.id, &open).or_else(|| self.last_said(&s.agent.id)).map(|e| (s.agent.id.clone(), e.id.clone())))
+            .filter_map(|s| idx.pending_transfer.get(s.agent.id.as_str()).or_else(|| idx.last_said.get(s.agent.id.as_str())).copied().map(|e| (s.agent.id.clone(), e.id.clone())))
             .collect()
     }
     /// Every agent on the radio. `carried`: the coding tools a launcher here carries on, which says whether
     /// one with no way in can be taken over.
     pub(in crate::tower) fn roster_entries(&self, holding: &crate::tower::held::Holding) -> Vec<RosterEntry> {
         let open = self.open_ids();
+        let idx = self.agent_log_index(&open);
         let reach = |s: &Session| match s.agent.deliver {
             Some(_) => Reach::Reaches,
             None if crate::tower::remote::candidate(self, s) => Reach::Reaches,
@@ -574,7 +675,7 @@ impl Inner {
         // Older radios send a queued End as soon as held becomes true. Publish it once End can run.
         let handing_off = |s: &Session| crate::tower::held::being_taken_over(self, &s.agent.id);
         let now = now_ms();
-        self.sessions.iter().map(|s| (s, self.roster_state(s, &open, now))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now_ms()), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held) && !handing_off(s), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: !handing_off(s) && match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, hidden: self.is_hidden(Some(&s.agent.id)), renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)), team_colour: self.colour_of(&s.team), active_at: Some(s.active_at.max(s.helper_at) / 60_000 * 60_000).filter(|at| *at > 0), numbered_at: s.callsign.numbered().then_some(s.numbered_at).flatten(), reports_to: self.effective_parent(s.agent.id.as_str()), defined_as: self.defined_as.get(s.agent.id.as_str()).cloned(), defined_id: self.defined_id.get(s.agent.id.as_str()).cloned(), builder_for: (!s.archived).then(|| self.builder_for.get(s.agent.id.as_str()).cloned()).flatten(), unstarted: s.unstarted, was_working: s.unstarted && s.cut_short })
+        self.sessions.iter().map(|s| (s, self.roster_state_with(s, &open, now, &idx))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held) && !handing_off(s), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: !handing_off(s) && match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, hidden: self.is_hidden(Some(&s.agent.id)), renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)), team_colour: self.colour_of(&s.team), active_at: Some(s.active_at.max(s.helper_at) / 60_000 * 60_000).filter(|at| *at > 0), numbered_at: s.callsign.numbered().then_some(s.numbered_at).flatten(), reports_to: self.effective_parent(s.agent.id.as_str()), defined_as: self.defined_as.get(s.agent.id.as_str()).cloned(), defined_id: self.defined_id.get(s.agent.id.as_str()).cloned(), builder_for: (!s.archived).then(|| self.builder_for.get(s.agent.id.as_str()).cloned()).flatten(), unstarted: s.unstarted, was_working: s.unstarted && s.cut_short })
             // and the ones he put away that have ended since: listed for him to find, and nothing more
             .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true, hidden: false, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), active_at: None, numbered_at: None, reports_to: self.named_parent(&a.id).map(str::to_owned), defined_as: self.defined_as.get(&a.id).cloned(), defined_id: self.defined_id.get(&a.id).cloned(), builder_for: None, unstarted: false, was_working: false }))
             // and the ones he hid that have ended since: listed so he can follow them again
@@ -745,6 +846,18 @@ impl Inner {
             }
         }
         (known, held)
+    }
+    /// Whether [`Inner::let_go_of_gone`] would change anything at `now`.
+    pub(in crate::tower) fn anything_to_let_go(&self, now: u64) -> bool {
+        use super::sessions::GONE_FOR;
+        self.archived.iter().chain(self.hidden.iter()).any(|a| {
+            let gone = self.find(&a.id).is_none() && !self.held.iter().any(|k| k.id == a.id);
+            match (gone, a.gone_at) {
+                (true, None) | (false, Some(_)) => true,
+                (true, Some(at)) => now.saturating_sub(at) >= GONE_FOR,
+                (false, None) => false,
+            }
+        })
     }
     /// The ones he put away or hid that have ended and cannot be brought back are let go [`GONE_FOR`] after
     /// that was first seen. Their ids stay remembered so a returning session stays hidden or archived.

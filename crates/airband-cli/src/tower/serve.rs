@@ -336,6 +336,19 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let mut inner = Inner::default();
     inner.mail = saved.mail;
     (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log, inner.archived, inner.hidden, inner.hidden_ids, inner.archived_ids, inner.given, inner.team_choices, inner.elsewhere) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries, saved.archived, saved.hidden, saved.hidden_ids, saved.archived_ids, saved.given, saved.team_choices, saved.elsewhere);
+    let mut session_commands = saved.session_commands;
+    let had_separate_commands = !session_commands.is_empty();
+    let mut had_inline_commands = false;
+    for s in &mut inner.sessions {
+        if s.tool_commands.is_some() {
+            had_inline_commands = true;
+        } else if let Some(list) = session_commands.remove(&s.agent.id) {
+            s.tool_commands = Some(list);
+        }
+    }
+    if had_inline_commands && !had_separate_commands {
+        inner.tool_commands_dirty = true;
+    }
     engine::ownership::restore(&store, &mut inner)?;
     inner.numbers_from_before();
     inner.counted_before(seq, rev);

@@ -58,6 +58,9 @@ pub(crate) struct Saved {
     pub(in crate::tower) team_choices: airband_core::radio::TeamChoices,
     #[serde(default)]
     pub(in crate::tower) elsewhere: airband_core::radio::Taken,
+    /// Per-session tool command lists, kept apart from `sessions` so routine session updates stay small.
+    #[serde(default)]
+    pub(in crate::tower) session_commands: BTreeMap<String, Vec<airband_core::commands::Listed>>,
 }
 
 /// The tables kept from one run to the next, each under its own key in the database's state table, so one that
@@ -125,6 +128,19 @@ impl Inner {
                     }
                 }
                 Err(e) => log(format!("database: '{key}' could not be put in writing ({e}); what was kept before stays")),
+            }
+        }
+        if self.tool_commands_dirty {
+            self.tool_commands_dirty = false;
+            let commands: BTreeMap<&str, &[airband_core::commands::Listed]> = self.sessions.iter().filter_map(|s| s.tool_commands.as_deref().map(|list| (s.agent.id.as_str(), list))).collect();
+            match serde_json::to_string(&commands) {
+                Ok(text) => {
+                    let sum = sum_of(&text);
+                    if self.written.insert("session_commands", sum) != Some(sum) {
+                        changed.push(("session_commands", text));
+                    }
+                }
+                Err(e) => log(format!("database: 'session_commands' could not be put in writing ({e}); what was kept before stays")),
             }
         }
         let touched: HashSet<String> = self.unsaved.borrow_mut().drain().collect();

@@ -404,10 +404,14 @@ fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<S
             return Ok(());
         }
         Event::Commands { list } => {
-            log(format!("{logged}: its tool lists {} commands and skills", list.len()));
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
+            if s.tool_commands.as_ref() == Some(&list) {
+                return Ok(());
+            }
+            log(format!("{logged}: its tool lists {} commands and skills", list.len()));
             s.tool_commands = Some(list);
             s.tool_commands_rev.next();
+            inner.tool_commands_dirty = true;
             // a radio holding its list sees the roster change and asks again
             inner.tell();
             return Ok(());

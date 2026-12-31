@@ -98,8 +98,9 @@ pub(super) struct Session {
     #[serde(default)]
     pub(super) turn: Option<String>,
     /// The commands and skills its tool listed for its session, as it listed them last, for a tool that lists
-    /// them that way. Kept, since the tool lists them only when the session opens and when they change.
-    #[serde(default)]
+    /// them that way. Kept apart from the `sessions` table (`session_commands`) so changes to a session do not
+    /// re-serialize every agent's command list, while still reading inline lists from older databases.
+    #[serde(default, skip_serializing)]
     pub(super) tool_commands: Option<Vec<airband_core::commands::Listed>>,
     /// How many times its tool has listed them anew: told in the roster, so a radio holding the list asks again.
     #[serde(default)]

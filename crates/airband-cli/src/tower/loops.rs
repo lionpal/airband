@@ -58,7 +58,7 @@ pub(super) async fn activity_loop(app: Arc<App>) {
 pub(super) async fn gone_loop(app: Arc<App>) {
     loop {
         tokio::time::sleep(super::tasks::every::GONE).await;
-        if app.read().archived.is_empty() && app.read().hidden.is_empty() {
+        if !app.read().anything_to_let_go(now_ms()) {
             continue;
         }
         let mut inner = app.change();
@@ -96,6 +96,10 @@ pub(super) async fn taken_in_loop(app: Arc<App>) {
 /// The agents whose screens are due a look after a turn that ended failed or unsaid (`Session::look_at_screen`):
 /// a menu on one is put to him with its choices. Nothing is said when there is none.
 pub(super) async fn screens_looked_at(app: &Arc<App>) {
+    let now = now_ms();
+    if !app.read().sessions.iter().any(|s| s.look_at_screen != 0 && s.look_at_screen <= now) {
+        return;
+    }
     let due: Vec<agent::Agent> = {
         let mut inner = app.change();
         let now = now_ms();
@@ -143,6 +147,10 @@ fn put_menu(inner: &mut Inner, id: &str, menu: &crate::screen::Menu) {
 /// once. Where the screen can be read and shows a menu, he is put the menu itself, with its choices as answers
 /// (`route::utterance::screen_menu` takes his pick there).
 pub(super) async fn not_taken_in(app: &Arc<App>) {
+    let now = now_ms();
+    if !app.read().has_not_taking_in(now) {
+        return;
+    }
     let held: Vec<agent::Agent> = {
         let mut inner = app.change();
         let ids = inner.not_taking_in(now_ms());

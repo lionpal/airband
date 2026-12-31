@@ -124,9 +124,11 @@ pub(super) async fn reads(State(app): State<Arc<App>>, Sent(wanted): Sent<at::Re
     judge::set_reader(&app.settings, wanted).await.map(|reads| Json(wire::ReadsSet { reads })).map_err(no)
 }
 
-/// The tower is there: said only once its state can be held to change it, which everything it does waits on.
+/// The tower is there: said only once its state can be held to change it and its database answers,
+/// which everything it does waits on.
 pub(super) async fn alive(State(app): State<Arc<App>>) -> Json<Alive> {
     app.change().unkept();
+    let _ = app.db(|store| store.ping()).await;
     Json(Alive { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() })
 }
 
@@ -169,5 +171,18 @@ mod tests {
         assert_eq!(asked.text, format!("{}. {chat}", airband_core::prose::capital(&from)), "the chat's line, who asks in front");
         // and each part on its own, typed
         assert_eq!(asked.asked, Some(wire::Asked { from, words: chat }));
+    }
+
+    #[tokio::test]
+    async fn alive_waits_for_the_database_to_answer() {
+        let app = super::super::tests::app_with("alive-db", serde_json::json!({}));
+        let busy = app.store.hold();
+        let task = tokio::spawn(alive(State(app.clone())));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!task.is_finished(), "alive must block while the database lock is held");
+        drop(busy);
+        let Json(got) = tokio::time::timeout(Duration::from_secs(2), task).await.expect("answered once db freed").unwrap();
+        assert_eq!(got.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(got.pid, std::process::id());
     }
 }

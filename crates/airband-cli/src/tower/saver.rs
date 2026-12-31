@@ -105,12 +105,27 @@ impl Saver {
                         }
                     };
                     match job {
-                        Some(Job::Write(batch)) => {
+                        Some(Job::Write(mut batch)) => {
+                            // Coalesce any additional writes already waiting in the channel into one
+                            // transaction so rapid state updates never build a backlog of redundant writes.
+                            let mut flushes = Vec::new();
+                            while let Ok(next) = taken.try_recv() {
+                                match next {
+                                    Job::Write(more) => batch = batch.then(more),
+                                    Job::Flush(done) => flushes.push(done),
+                                }
+                            }
                             let batch = match unwritten.take() {
                                 Some(before) => before.then(batch),
                                 None => batch,
                             };
                             attempt(batch, &mut unwritten);
+                            for done in flushes {
+                                if let Some(pending) = unwritten.take() {
+                                    attempt(pending, &mut unwritten);
+                                }
+                                done.send(unwritten.is_none()).ok();
+                            }
                         }
                         Some(Job::Flush(done)) => {
                             if let Some(batch) = unwritten.take() {
@@ -276,5 +291,38 @@ mod tests {
         // the name he gave it from a radio, on the session and kept apart for when it comes back
         assert_eq!(saved.sessions[0].callsign.number, "invoices");
         assert_eq!(saved.given.get(&AgentId::new("a")).map(|g| g.name.as_str()), Some("invoices"));
+    }
+
+    #[test]
+    fn tool_commands_stay_out_of_sessions_and_write_only_when_changed() {
+        let mut inner = Inner::default();
+        inner.check_in(&agent("a")).unwrap();
+        let list = vec![airband_core::commands::Listed { name: "deploy".into(), about: "ship it".into(), hint: None }];
+        inner.session("a").unwrap().tool_commands = Some(list.clone());
+        inner.tool_commands_dirty = true;
+        let wrote = inner.changes();
+        let sessions_json = wrote.tables.iter().find(|(k, _)| *k == "sessions").map(|(_, v)| v.as_str()).unwrap();
+        let cmds_json = wrote.tables.iter().find(|(k, _)| *k == "session_commands").map(|(_, v)| v.as_str()).unwrap();
+        assert!(!sessions_json.contains("deploy"), "tool commands must not bloat the sessions table");
+        assert!(cmds_json.contains("deploy"), "tool commands are written under session_commands");
+        // a routine session change writes sessions without touching session_commands again
+        inner.session("a").unwrap().active_at = 42;
+        let next = inner.changes();
+        assert!(next.tables.iter().any(|(k, _)| *k == "sessions"));
+        assert!(!next.tables.iter().any(|(k, _)| *k == "session_commands"), "unchanged tool commands are not rewritten");
+    }
+
+    #[tokio::test]
+    async fn queued_writes_coalesce_while_the_database_is_busy() {
+        let app = crate::tower::http::tests::app("saver-coalesce");
+        drop(app.change());
+        app.flush();
+        let busy = app.store.hold();
+        for i in 0..5 {
+            app.change().check_in(&agent(&format!("a{i}"))).unwrap();
+        }
+        drop(busy);
+        assert!(app.saver.flush());
+        assert_eq!(app.store.load(10).unwrap().0.sessions.len(), 5, "all coalesced session updates persisted");
     }
 }

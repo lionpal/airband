@@ -198,6 +198,60 @@ fn hidden_and_archived_sessions_stay_put_away_when_they_check_back_in_or_restart
 }
 
 #[test]
+fn indexed_roster_asking_and_stalled_match_per_session_state() {
+    let mut inner = Inner::default();
+    let now = now_ms();
+    for id in ["work", "idle", "ask", "stall", "quiet", "bg"] {
+        joins(&mut inner, &agent(id, "/work", None));
+    }
+    // working agent
+    inner.session("work").unwrap().active_at = now;
+    // idle agent
+    inner.session("idle").unwrap().waiting = true;
+    // asking agent
+    {
+        let s = inner.session("ask").unwrap().clone();
+        inner.session("ask").unwrap().waiting = true;
+        inner.record(Entry::said("q1".into(), &s, Some(Kind::NeedsYou), "Need input?".into()));
+    }
+    // stalled agent
+    {
+        let s = inner.session("stall").unwrap().clone();
+        inner.session("stall").unwrap().waiting = true;
+        inner.record(Entry::said("st1".into(), &s, Some(Kind::Stalled), "Stuck".into()));
+    }
+    // quiet held turn (>60m without activity -> Stalled on roster, Working in state_at)
+    {
+        let s = inner.session("quiet").unwrap();
+        s.agent.deliver = Some(Deliver::Held);
+        s.waiting = false;
+        s.active_at = now.saturating_sub(61 * 60 * 1000);
+    }
+    // background wait -> Working when heard after background entry
+    {
+        let s = inner.session("bg").unwrap().clone();
+        let mut e = Entry::said("bg1".into(), &s, Some(Kind::Report), "Running build".into());
+        e.background = true;
+        e.at = now.saturating_sub(10_000);
+        inner.record(e);
+        let s = inner.session("bg").unwrap();
+        s.waiting = true;
+        s.active_at = now;
+    }
+
+    let holding = crate::tower::held::Holding::default();
+    let roster = inner.roster_entries(&holding);
+    let open = inner.open_ids();
+    for entry in &roster {
+        let s = inner.find(entry.id.as_str()).unwrap();
+        let expected = if !s.calling && inner.quiet_turn(s, &open, now) { AgentState::Stalled } else { inner.state_at(s, &open, now) };
+        assert_eq!(entry.state, expected, "roster state mismatch for {}", entry.id);
+    }
+    assert_eq!(inner.asking().keys().map(String::as_str).collect::<Vec<_>>(), vec!["ask"]);
+    assert_eq!(inner.stalled().into_iter().map(|s| s.agent.id).collect::<Vec<_>>(), vec!["stall"]);
+}
+
+#[test]
 fn a_new_agent_can_be_started_by_name_in_a_folder_a_coding_tool_has_worked_in() {
     let here = std::env::temp_dir().join(format!("airband-recent-{}", config::random_hex(6)));
     let folder = |name: &str| {

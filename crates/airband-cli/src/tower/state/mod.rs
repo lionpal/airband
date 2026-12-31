@@ -130,6 +130,8 @@ pub(super) struct Inner {
     /// What each kept table held when it was last handed to be written, as a sum of its writing: a table is
     /// written again only when this differs (see [`Inner::changes`]).
     pub(super) written: HashMap<&'static str, u64>,
+    /// Whether any session's listed tool commands changed since `session_commands` was last written.
+    pub(super) tool_commands_dirty: bool,
     /// Ids of messages whose short version is being made right now, so none is made twice.
     pub(super) judging: HashSet<String>,
     /// Incoming messages waiting to share a call to Claude.
