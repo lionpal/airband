@@ -74,14 +74,18 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
         Ok(to) => to,
         Err(reply) => return reply,
     };
-    // A poke sets going again everyone who has stopped without finishing or asking: the ones he named, or in the
-    // room he is looking at, or all of them. From here on it is an ordinary message to those agents.
+    // A poke sets going again the agents he explicitly named, or everyone who has stopped without finishing or
+    // asking in the room he is looking at (or all of them). From here on it is an ordinary message to those agents.
     let shown = said.label.clone();
     let mut control = control;
     if control == Some(Control::Poke) {
-        let stopped = app.read().stalled();
-        let room = said.scope.as_deref();
-        to.targets = stopped.into_iter().filter(|s| if to.named.is_empty() { s.in_room(room) } else { to.named.iter().any(|n| n.agent.id == s.agent.id) }).collect();
+        to.targets = if to.named.is_empty() {
+            let stopped = app.read().stalled();
+            let room = said.scope.as_deref();
+            stopped.into_iter().filter(|s| s.in_room(room)).collect()
+        } else {
+            to.named.clone()
+        };
         if to.targets.is_empty() {
             return Reply { effect: Some(Box::new(Effect::NobodyStopped)), ..say("Nobody has stopped.".into()) };
         }
@@ -702,11 +706,24 @@ mod tests {
             inner.session("a").unwrap().waiting = true;
         }
         let poke = Some(airband_core::radio::Act::Control { control: Control::Poke });
-        let said = airband_core::radio::Utterance { text: airband_core::routing::KEEP_GOING.into(), id: "u1".into(), label: Some("Poked shop".into()), act: poke, ..Default::default() };
+        let said = airband_core::radio::Utterance { text: airband_core::routing::KEEP_GOING.into(), id: "u1".into(), label: Some("Poked shop".into()), act: poke.clone(), ..Default::default() };
         let reply = on_utterance(&app, "radio", airband_core::routing::KEEP_GOING, &said).await;
         assert_eq!(reply.effect.as_deref(), Some(&Effect::Sent { to: vec!["a".into()] }));
         let line = app.read().entry("u1").map(|e| e.line());
         assert_eq!(line.as_deref(), Some("Poked shop"), "his line is not the radio's");
+
+        // An explicitly named poke still reaches that agent even when it is idle (not classified as stalled).
+        {
+            let mut inner = app.change();
+            let s = inner.find("a").unwrap().clone();
+            inner.record(Entry::said("m2".into(), &s, Some(Kind::Report), "Finished step one.".into()));
+            inner.session("a").unwrap().waiting = true;
+        }
+        let group = airband_core::radio::Utterance { text: airband_core::routing::KEEP_GOING.into(), id: "u2".into(), act: poke.clone(), ..Default::default() };
+        assert_eq!(on_utterance(&app, "radio", airband_core::routing::KEEP_GOING, &group).await.effect.as_deref(), Some(&Effect::NobodyStopped));
+        let named = airband_core::radio::Utterance { text: airband_core::routing::KEEP_GOING.into(), id: "u3".into(), to: vec!["a".into()], label: Some("Poked shop".into()), act: poke, ..Default::default() };
+        let reply = on_utterance(&app, "radio", airband_core::routing::KEEP_GOING, &named).await;
+        assert_eq!(reply.effect.as_deref(), Some(&Effect::Sent { to: vec!["a".into()] }));
     }
 
     /// His words reach an agent waiting between turns and nothing is heard from it: something on its screen

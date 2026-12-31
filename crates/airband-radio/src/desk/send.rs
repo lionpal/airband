@@ -228,33 +228,60 @@ impl Desk {
         // a button he can tap again: nothing of his to put back
         let _back = self.deliver(text, Some(label), re, room, agent);
     }
-    /// Set going again every agent that has stopped without finishing: in one team, or everywhere.
-    /// The poke goes at once, and the view says how it goes ([`DeskView::poking`]): on its way, then done
-    /// when each computer has it, or why for the computers that did not get it. A second tap while one is on
-    /// its way does nothing.
+    /// Set going again the agent he is looking at, or every agent that has stopped without finishing in one team
+    /// or everywhere. The poke goes at once, and the view says how it goes ([`DeskView::poking`]): on its way,
+    /// then done when each computer has it, or why for the computers that did not get it. A second tap while one
+    /// is on its way does nothing.
     pub fn poke(&self, room: Option<String>) {
-        // each computer with a stopped agent, and in one room, that room's team there by its id; and whom
-        let radios = {
+        enum SendPoke {
+            One { radio: Arc<Radio>, agent: String, id: String, label: String },
+            Many(Vec<(Arc<Radio>, Option<String>, String, String)>),
+        }
+        // In one agent's chat, poke that agent directly; otherwise poke every stopped top-level agent in the room
+        // or everywhere.
+        let plan = {
             let mut state = self.shared.state.lock().unwrap();
             if state.poke.as_ref().is_some_and(|p| super::poke::going(&state, p)) {
                 return;
             }
-            let pokable = |a: &ChatAgent| !a.archived && !a.hidden && a.reports_to.is_none() && a.state == AgentState::Stalled && room.as_ref().is_none_or(|r| a.room == *r);
-            let stalled: Vec<&ChatAgent> = state.everyone().into_iter().filter(|a| pokable(a)).collect();
-            if stalled.is_empty() {
-                return;
+            if let Some(agent_id) = state.focus.agent.clone() {
+                let Some((radio, callsign)) = state.computers.iter().find_map(|s| {
+                    s.agents
+                        .iter()
+                        .find(|a| a.id == agent_id && !a.archived && a.reaches)
+                        .map(|a| (s.radio.clone(), a.callsign.clone()))
+                }) else {
+                    return;
+                };
+                let id = random_hex(12);
+                let label = super::poke::line(&[callsign]);
+                state.poke = Some(super::poke::Poke { ids: vec![id.clone()] });
+                SendPoke::One { radio, agent: agent_id, id, label }
+            } else {
+                let pokable = |a: &ChatAgent| !a.archived && !a.hidden && a.reports_to.is_none() && a.state == AgentState::Stalled && room.as_ref().is_none_or(|r| a.room == *r);
+                let stalled: Vec<&ChatAgent> = state.everyone().into_iter().filter(|a| pokable(a)).collect();
+                if stalled.is_empty() {
+                    return;
+                }
+                let label = super::poke::line(&stalled.iter().map(|a| a.callsign.clone()).collect::<Vec<_>>());
+                let radios: Vec<(Arc<Radio>, Option<String>)> = state.computers.iter().filter_map(|s| s.agents.iter().find(|a| pokable(a)).map(|a| (s.radio.clone(), room.as_ref().map(|_| a.team.clone())))).collect();
+                // one id on every computer, as words sent to several are: one line in his chat, not one per computer
+                let id = random_hex(12);
+                let ids: Vec<String> = radios.iter().map(|_| id.clone()).collect();
+                state.poke = Some(super::poke::Poke { ids: ids.clone() });
+                SendPoke::Many(radios.into_iter().zip(ids).map(|((r, team), id)| (r, team, id, label.clone())).collect())
             }
-            let label = super::poke::line(&stalled.iter().map(|a| a.callsign.clone()).collect::<Vec<_>>());
-            let radios: Vec<(Arc<Radio>, Option<String>)> = state.computers.iter().filter_map(|s| s.agents.iter().find(|a| pokable(a)).map(|a| (s.radio.clone(), room.as_ref().map(|_| a.team.clone())))).collect();
-            // one id on every computer, as words sent to several are: one line in his chat, not one per computer
-            let id = random_hex(12);
-            let ids: Vec<String> = radios.iter().map(|_| id.clone()).collect();
-            state.poke = Some(super::poke::Poke { ids: ids.clone() });
-            radios.into_iter().zip(ids).map(|((r, team), id)| (r, team, id, label.clone())).collect::<Vec<_>>()
         };
-        for (radio, team, id, label) in radios {
-            // the agents are told to keep going; the chat shows whom he poked
-            radio.queue_as(Outgoing { id, scope: team, label: Some(label), ..Outgoing::of(airband_core::routing::KEEP_GOING.into()) }.with_act(Some(&Act::Control { control: airband_core::routing::Control::Poke })), Carry::Nothing);
+        match plan {
+            SendPoke::One { radio, agent, id, label } => {
+                radio.queue_as(Outgoing { id, to: vec![agent], label: Some(label), ..Outgoing::of(airband_core::routing::KEEP_GOING.into()) }, Carry::Nothing);
+            }
+            SendPoke::Many(radios) => {
+                for (radio, team, id, label) in radios {
+                    // the agents are told to keep going; the chat shows whom he poked
+                    radio.queue_as(Outgoing { id, scope: team, label: Some(label), ..Outgoing::of(airband_core::routing::KEEP_GOING.into()) }.with_act(Some(&Act::Control { control: airband_core::routing::Control::Poke })), Carry::Nothing);
+                }
+            }
         }
         self.shared.host.changed();
     }

@@ -486,8 +486,34 @@ impl Desk {
             .cloned()
             .collect();
         dormant.sort_by_key(|d| d.name.to_lowercase());
-        // a poke goes to the whole room, as the tower sends it: every agent in it that stopped without finishing
-        let poked = in_state(AgentState::Stalled, None);
+        // Inside an agent's own chat, Poke targets just that agent (when live and reachable); in a team or all,
+        // it targets every top-level agent there that stopped without finishing.
+        let poked = match agent.as_ref() {
+            Some(id) => state
+                .everyone()
+                .into_iter()
+                .find(|a| a.id == *id && !a.archived && a.reaches)
+                .map(|a| {
+                    let team = workers
+                        .iter()
+                        .find(|w| w.id == a.id)
+                        .and_then(|w| w.under.as_ref())
+                        .and_then(|lead| agents.iter().find(|x| x.id == *lead))
+                        .map_or(&a.room, |lead| &lead.room);
+                    DeskWorker {
+                        id: a.id.clone(),
+                        callsign: a.callsign.clone(),
+                        badge: a.badge.clone(),
+                        colour: state.colour(team),
+                        doing: a.doing.clone(),
+                        subagents: a.subagents,
+                        managed: a.reports_to.is_some(),
+                    }
+                })
+                .into_iter()
+                .collect(),
+            None => in_state(AgentState::Stalled, None),
+        };
         // the same quick messages from every computer, each once
         let mut quick: Vec<QuickMessage> = Vec::new();
         for q in state.computers.iter().flat_map(|s| s.quick.iter()) {

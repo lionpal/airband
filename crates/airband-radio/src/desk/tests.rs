@@ -2250,11 +2250,15 @@ fn active_workers_count_with_their_lead_even_when_it_is_idle() {
     assert_eq!(working_summary(desk.view().working), "1 active worker");
 
     desk.shared.state.lock().unwrap().computers[0].agents[0].state = AgentState::Idle;
-    desk.look(Some(shop), Some("shop two".into()));
+    desk.look(Some(shop.clone()), Some("shop two".into()));
     assert_eq!(working_summary(desk.view().working), "2 active workers");
     desk.shared.state.lock().unwrap().computers[0].agents[1].state = AgentState::Stalled;
     assert_eq!(working_summary(desk.view().working), "1 active worker");
+    // In shop two's own chat, Poke targets shop two itself, never its stalled worker.
+    assert_eq!(desk.view().poked.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["shop two"]);
+    desk.look(Some(shop.clone()), None);
     assert!(desk.view().poked.is_empty());
+    desk.look(Some(shop), Some("shop two".into()));
     desk.shared.state.lock().unwrap().computers[1].agents[0].hidden = true;
     assert!(desk.view().working.is_empty());
 }
@@ -2278,23 +2282,49 @@ fn the_poke_button_shows_whoever_a_poke_would_set_going_in_the_room_he_is_lookin
     let shop = view.rooms.iter().find(|r| r.members.iter().any(|m| m.id == "shop 1")).unwrap().id.clone();
     desk.look(Some(shop.clone()), None);
     assert_eq!(poked(&desk.view()), ["shop 1"]);
-    // looking at one agent of it: a poke still goes to the whole team, as the tower sends it
-    desk.look(Some(shop), Some("shop 2".into()));
-    assert_eq!(poked(&desk.view()), ["shop 1"]);
-    // nobody stopped: nobody, and the button does nothing
+    // looking at one agent of it: Poke targets just that agent directly (not other stalled agents in the room)
+    desk.look(Some(shop.clone()), Some("shop 2".into()));
+    assert_eq!(poked(&desk.view()), ["shop 2"]);
+    let radio = desk.shared.state.lock().unwrap().computers[0].radio.clone();
+    desk.poke(Some(shop.clone()));
+    let sent = radio.unsent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].to, ["shop 2"]);
+    assert_eq!(sent[0].scope, None);
+    assert_eq!(sent[0].act, None);
+    assert_eq!(sent[0].text, airband_core::routing::KEEP_GOING);
+    assert_eq!(sent[0].label.as_deref(), Some("Poked shop 2"));
+    radio.store.change(|s| s.outbox.clear());
+    // unreachable or archived focused agent cannot be poked
+    desk.shared.state.lock().unwrap().computers[0].agents[1].reaches = false;
+    assert!(desk.view().poked.is_empty());
+    desk.poke(Some(shop.clone()));
+    assert!(radio.unsent().is_empty());
+    desk.shared.state.lock().unwrap().computers[0].agents[1].reaches = true;
+    // back to the team view with nobody stopped: nobody, and the button does nothing
+    desk.look(Some(shop), None);
     desk.shared.state.lock().unwrap().computers[0].agents[0].state = AgentState::Idle;
     assert!(desk.view().poked.is_empty());
-    // a worker that reports to another agent never appears on Poke and is never poked by Desk::poke
+    // a worker that reports to another agent never appears on group Poke and is never poked by All/Team Desk::poke,
+    // but opening that worker's own chat lets him poke that worker directly
     {
         let mut state = desk.shared.state.lock().unwrap();
         state.computers[0].agents[0].state = AgentState::Stalled;
         state.computers[0].agents[0].reports_to = Some("shop 2".into());
         state.computers[0].agents[2].reports_to = Some("shop 2".into());
+        state.poke = None;
     }
     desk.look(None, None);
     assert!(desk.view().poked.is_empty());
     desk.poke(None);
     assert!(desk.view().poking.is_none(), "Desk::poke must not fire when only workers are stalled");
+    desk.look(None, Some("shop 1".into()));
+    assert_eq!(poked(&desk.view()), ["shop 1"]);
+    desk.poke(None);
+    let sent = radio.unsent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].to, ["shop 1"]);
+    assert_eq!(sent[0].label.as_deref(), Some("Poked shop 1"));
 }
 
 #[test]
