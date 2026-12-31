@@ -215,33 +215,35 @@ const NO_RECEIPT: &str = "The agent has not confirmed a message for five minutes
 
 pub(super) fn warn_quiet(app: &Arc<App>, now: u64) {
     let peer = peers::unconfirmed_since(app);
+    let (pending, quiet): (Vec<String>, Vec<String>) = {
+        let inner = app.read();
+        let open = inner.open_ids();
+        let pending = inner.sessions.iter().filter_map(|s| {
+            let id = &s.agent.id;
+            let sent = inner.mail.unconfirmed_since(id).or_else(|| peer.get(id).copied())?;
+            (!s.archived && !s.interrupting && !s.holder_missing && !inner.is_hidden(Some(id))
+                && now.saturating_sub(sent) >= 5 * 60 * 1000
+                && !inner.log.iter().rev().any(|e| e.notice && e.at >= sent && e.agent.as_deref() == Some(id) && matches!(e.full.as_str(), NO_RECEIPT | PREVIOUS_ANSWER)))
+                .then(|| id.clone())
+        }).collect();
+        let quiet = inner.sessions.iter().filter(|s| {
+            !s.archived && !inner.is_hidden(Some(&s.agent.id)) && !s.calling && inner.quiet_turn(s, &open, now)
+                && !inner.log.iter().rev().any(|e| e.notice && e.agent.as_deref() == Some(&s.agent.id)
+                    && e.at >= s.active_at.max(s.helper_at) && (e.full == QUIET_TURN || e.full == PREVIOUS_ANSWER))
+        }).map(|s| s.agent.id.clone()).collect();
+        (pending, quiet)
+    };
+    if pending.is_empty() && quiet.is_empty() {
+        return;
+    }
     let mut inner = app.change();
-    let open = inner.open_ids();
-    let pending: Vec<_> = inner.sessions.iter().filter_map(|s| {
-        let id = &s.agent.id;
-        let sent = inner.mail.unconfirmed_since(id).or_else(|| peer.get(id).copied())?;
-        (!s.archived && !s.interrupting && !s.holder_missing && !inner.is_hidden(Some(id))
-            && now.saturating_sub(sent) >= 5 * 60 * 1000
-            && !inner.log.iter().rev().any(|e| e.notice && e.at >= sent && e.agent.as_deref() == Some(id) && matches!(e.full.as_str(), NO_RECEIPT | PREVIOUS_ANSWER)))
-            .then(|| id.clone())
-    }).collect();
-    if !pending.is_empty() {
-        for id in pending {
-            intake::enqueue(&mut inner, &id, true, NO_RECEIPT.into(), Some(Kind::Fyi), Vec::new(), None);
-        }
-        inner.tell();
+    for id in pending {
+        intake::enqueue(&mut inner, &id, true, NO_RECEIPT.into(), Some(Kind::Fyi), Vec::new(), None);
     }
-    let quiet: Vec<_> = inner.sessions.iter().filter(|s| {
-        !s.archived && !inner.is_hidden(Some(&s.agent.id)) && !s.calling && inner.quiet_turn(s, &open, now)
-            && !inner.log.iter().rev().any(|e| e.notice && e.agent.as_deref() == Some(&s.agent.id)
-                && e.at >= s.active_at.max(s.helper_at) && (e.full == QUIET_TURN || e.full == PREVIOUS_ANSWER))
-    }).map(|s| s.agent.id.clone()).collect();
-    if !quiet.is_empty() {
-        for id in quiet {
-            intake::enqueue(&mut inner, &id, true, QUIET_TURN.into(), Some(Kind::Fyi), Vec::new(), None);
-        }
-        inner.tell();
+    for id in quiet {
+        intake::enqueue(&mut inner, &id, true, QUIET_TURN.into(), Some(Kind::Fyi), Vec::new(), None);
     }
+    inner.tell();
 }
 
 /// What the record of each agent that could be at work says of whether it is doing anything: when it and its

@@ -104,6 +104,8 @@ fn finish_event(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) -> Res
     let id = ev.id.clone();
     let ev_agent = ev.agent.id.clone();
     let signed_off = ev.event == Event::Signoff;
+    let wedged_acp = ev.agent.deliver == Some(Deliver::Held)
+        && matches!(&ev.event, Event::Stopped { why: Some(w), .. } if w == crate::acp::UNCONFIRMED_WHY || w == crate::acp::CANCEL_STUCK_WHY);
     if let Err(why) = on_event_with_fragment(app, ev, fragment) {
         // refused, so not taken: the same report sent again is tried again, not passed over as done
         crate::lock::held(&app.events_taken).forget(&id);
@@ -162,7 +164,15 @@ fn finish_event(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) -> Res
     }
     if let (Some(id), Some(end)) = (&ended, turn_end) {
         schedules::turn_ended(app, id, said.as_deref(), failed_why.as_deref(), cancelled);
-        peers::turn_ended(app, id, end);
+        if wedged_acp {
+            let (app2, id2) = (app.clone(), id.clone());
+            app.tasks.now("retiring a wedged holder", async move {
+                held::retire_wedged(&app2, &id2).await;
+                peers::turn_ended(&app2, &id2, end);
+            });
+        } else {
+            peers::turn_ended(app, id, end);
+        }
     }
     if let Some(id) = reported.filter(|id| app.read().find(id).is_some_and(|s| place::due(s.reports))) {
         app.tasks.now("where an agent works", place::look(app.clone(), id));

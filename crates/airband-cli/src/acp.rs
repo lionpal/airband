@@ -410,12 +410,12 @@ impl Prompt {
         Self { text, receipt, attempt: 1 }
     }
 
-    fn accepted(pending: &mut Option<Self>, me: &Agent) {
+    fn accepted_with(pending: &mut Option<Self>, me: &Agent, emit: &mut impl FnMut(&Agent, Event)) {
         if let Some(prompt) = pending.take() {
             if prompt.attempt > 1 {
-                post(me, Event::Activity { commentary: false, text: String::new() });
+                emit(me, Event::Activity { commentary: false, text: String::new() });
             }
-            post(me, Event::Took { receipt: prompt.receipt });
+            emit(me, Event::Took { receipt: prompt.receipt });
         }
     }
 }
@@ -426,9 +426,52 @@ fn began_turn(update: &Value) -> bool {
     matches!(update["sessionUpdate"].as_str(), Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "plan"))
 }
 
+/// How long to wait before retrying `session/cancel`, and how long before giving up on a hung cancel.
+const STOP_RETRY: Duration = Duration::from_secs(8);
+const STOP_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long an unconfirmed prompt may stay completely silent (zero updates, zero response) before the driver
+/// cancels the stuck turn so the agent stops appearing to work forever.
+const UNCONFIRMED_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Notice posted when an ACP server stays completely silent after receiving a prompt.
+pub(crate) const UNCONFIRMED_WHY: &str = "The agent did not start responding within two minutes, so the stuck turn was cancelled. Send your message again, or restart the chat if it keeps happening.";
+/// Notice posted when an ACP server ignores `session/cancel` past [`STOP_TIMEOUT`].
+pub(crate) const CANCEL_STUCK_WHY: &str = "The agent did not respond to Stop, so its turn was ended and its connection reset.";
+
+#[derive(Clone, Copy)]
+struct DriveTimeouts {
+    stop_retry: Duration,
+    stop_timeout: Duration,
+    unconfirmed: Duration,
+}
+
+impl Default for DriveTimeouts {
+    fn default() -> Self {
+        Self { stop_retry: STOP_RETRY, stop_timeout: STOP_TIMEOUT, unconfirmed: UNCONFIRMED_TIMEOUT }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CancelWait {
+    deadline: std::time::Instant,
+    retried: bool,
+}
+
 /// Drive the open session until it ends: one prompt at a time, what he says while it works waiting here in the
 /// order he said it.
-fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut settings: Settings) {
+fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, settings: Settings) {
+    drive_with(held, session, me, early, settings, DriveTimeouts::default(), post);
+}
+
+fn drive_with(
+    held: &Held,
+    session: &str,
+    me: &Agent,
+    early: VecDeque<Tell>,
+    mut settings: Settings,
+    timeouts: DriveTimeouts,
+    mut emit: impl FnMut(&Agent, Event),
+) {
     // changes asked and not yet answered: the request, the kind and value, and where the answer goes
     let mut changing: Vec<(u64, String, String, std::sync::mpsc::Sender<crate::hold::Answer>)> = Vec::new();
     let (mut waiting, mut running, mut in_flight, mut retry_at, mut said, mut subagents, mut next_id) =
@@ -437,20 +480,26 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
     let record = Record::of(held, me, session);
     // where the record stood as the running turn began, and a turn ended by the protocol and not yet by the record
     let (mut mark, mut ending) = (None::<u64>, None::<Ending>);
+    let (mut cancel_wait, mut unconfirmed_deadline, mut unconfirmed_timed_out) = (None::<CancelWait>, None::<std::time::Instant>, false);
     loop {
+        let next_deadline = [
+            retry_at.filter(|_| running.is_none() && ending.is_none()),
+            cancel_wait.map(|c| c.deadline).filter(|_| running.is_some() || ending.is_some()),
+            unconfirmed_deadline.filter(|_| running.is_some() && in_flight.is_some() && cancel_wait.is_none()),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let msg = match early.pop_front() {
             Some(msg) => msg,
-            None => match retry_at {
-                Some(when) if running.is_none() && ending.is_none() => match held.rx.recv_timeout(when.saturating_duration_since(std::time::Instant::now())) {
+            None => match next_deadline {
+                Some(when) => match held.rx.recv_timeout(when.saturating_duration_since(std::time::Instant::now())) {
                     Ok(msg) => msg,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        retry_at = None;
-                        Msg::Changed
-                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Msg::Changed,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Msg::Gone,
                 },
                 // nothing more can come: as if the program had gone
-                _ => held.rx.recv().unwrap_or(Msg::Gone),
+                None => held.rx.recv().unwrap_or(Msg::Gone),
             },
         };
         match msg {
@@ -475,11 +524,19 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                 } else {
                     // A late busy response must not requeue the prompt he explicitly stopped.
                     in_flight = None;
+                    unconfirmed_deadline = None;
+                    unconfirmed_timed_out = false;
                 }
                 if cancel_retry(&mut retry_at, &mut waiting) {
-                    post(me, cut_short(&mut said));
+                    emit(me, cut_short(&mut said));
                 } else if running.is_some() || ending.is_some() {
                     send(held, json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }));
+                    if cancel_wait.is_none() {
+                        cancel_wait = Some(CancelWait { deadline: std::time::Instant::now() + timeouts.stop_retry, retried: false });
+                    }
+                } else {
+                    // Already idle when Stop/SendNow arrived: report Interrupted so the tower clears `interrupting`.
+                    emit(me, interrupted());
                 }
             }
             Msg::Tell(Tell::End) => {
@@ -487,9 +544,9 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                 // nothing said it stopped; neither is lost
                 subagents.clear();
                 if running.is_some() {
-                    post(me, cut_short(&mut said));
+                    emit(me, cut_short(&mut said));
                 } else if let Some(ending) = ending.take() {
-                    post(me, ending.by_protocol);
+                    emit(me, ending.by_protocol);
                 }
                 held.close_input();
                 break;
@@ -504,13 +561,17 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                         let update_session = v["params"]["sessionId"].as_str();
                         let update = &v["params"]["update"];
                         for ev in subagents.apply(session, update_session, update) {
-                            post(me, ev);
+                            emit(me, ev);
                         }
                         if update_session.is_none_or(|sid| sid == session) {
                             if began_turn(update) {
-                                Prompt::accepted(&mut in_flight, me);
+                                Prompt::accepted_with(&mut in_flight, me, &mut emit);
+                                unconfirmed_deadline = None;
+                            } else if in_flight.is_some() && unconfirmed_deadline.is_some() {
+                                // Any session update from this session shows the ACP server is still alive.
+                                unconfirmed_deadline = Some(std::time::Instant::now() + timeouts.unconfirmed);
                             }
-                            on_update(update, &mut said, me);
+                            on_update_with(update, &mut said, me, &mut emit);
                         }
                     }
                     // the answer to a change: taken, with its settings as they now are, or refused (its own words
@@ -541,12 +602,14 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                     }
                     // it asks leave to do something: he is asked, and his answer picks one of the choices it gave
                     (Some("session/request_permission"), request) if !request.is_null() => {
-                        Prompt::accepted(&mut in_flight, me);
+                        Prompt::accepted_with(&mut in_flight, me, &mut emit);
+                        unconfirmed_deadline = None;
                         ask_leave(held, v["params"].clone(), request, me.clone());
                     }
                     // it asks him questions (a form): each is put to him on its own, and his answers go back together
                     (Some("elicitation/create"), request) if !request.is_null() => {
-                        Prompt::accepted(&mut in_flight, me);
+                        Prompt::accepted_with(&mut in_flight, me, &mut emit);
+                        unconfirmed_deadline = None;
                         ask_form(held, v["params"].clone(), request, me.clone());
                     }
                     // anything else it asks of its client is something this one said it does not do
@@ -557,9 +620,12 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                     // failed never got going there, and is over now.
                     (None, done) if done.as_u64().is_some() && done.as_u64() == running => {
                         running = None;
+                        cancel_wait = None;
+                        unconfirmed_deadline = None;
+                        let timed_out_unconfirmed = std::mem::take(&mut unconfirmed_timed_out);
                         // A quiet turn can finish without ever sending a progress update.
-                        if v.get("error").is_none() && v.get("result").is_some() && v["result"]["stopReason"] != "cancelled" {
-                            Prompt::accepted(&mut in_flight, me);
+                        if !timed_out_unconfirmed && v.get("error").is_none() && v.get("result").is_some() && v["result"]["stopReason"] != "cancelled" {
+                            Prompt::accepted_with(&mut in_flight, me, &mut emit);
                         }
                         let sent = in_flight.take();
                         subagents.clear();
@@ -570,7 +636,10 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                             // A progress message before an authentication failure
                             // is not a completed reply to the worker's owner.
                             mark = None;
-                            post(me, sign_in_required());
+                            emit(me, sign_in_required());
+                        } else if timed_out_unconfirmed && text.trim().is_empty() && (v["result"]["stopReason"] == "cancelled" || v.get("error").is_some()) {
+                            mark = None;
+                            emit(me, Event::Stopped { why: Some(UNCONFIRMED_WHY.into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None });
                         } else if text.trim().is_empty()
                             && let Some(e) = v.get("error")
                             && let Some(why) = e["message"].as_str()
@@ -579,7 +648,7 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                         {
                             mark = None;
                             if prompt.attempt == 1 {
-                                post(me, Event::Activity { commentary: false, text: "Waiting for the agent to take your message. Retrying automatically.".into() });
+                                emit(me, Event::Activity { commentary: false, text: "Waiting for the agent to take your message. Retrying automatically.".into() });
                             }
                             retry_at = Some(std::time::Instant::now() + busy_backoff(prompt.attempt));
                             prompt.attempt = prompt.attempt.saturating_add(1);
@@ -593,7 +662,7 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                             };
                             match mark.take().filter(|_| v.get("error").is_none()) {
                                 Some(mark) => ending = Some(Ending { mark, by_protocol }),
-                                None => post(me, by_protocol),
+                                None => emit(me, by_protocol),
                             }
                         }
                     }
@@ -604,13 +673,13 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
             Msg::Gone => {
                 subagents.clear();
                 if running.is_some() {
-                    post(me, cut_short(&mut said));
+                    emit(me, cut_short(&mut said));
                 } else if let Some(ending) = ending.take() {
-                    post(me, ending.by_protocol);
+                    emit(me, ending.by_protocol);
                 }
                 break;
             }
-            // read below, when a turn is waiting on the record
+            // read below, when a turn is waiting on the record or a timer fired
             Msg::Changed => {}
         }
         // a turn the protocol has ended is over once its tool's record says it is
@@ -618,9 +687,53 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
             && let Some(recorded) = record.of.over(at)
             && let Some(over) = ending.take()
         {
-            post(me, ended(over.by_protocol, recorded));
+            cancel_wait = None;
+            emit(me, ended(over.by_protocol, recorded));
         }
-        if retry_at.is_some_and(|when| std::time::Instant::now() >= when) {
+        let now = std::time::Instant::now();
+        // Watchdog 1: an ACP server ignoring `session/cancel` gets one retry and then its stuck turn is ended.
+        if let Some(cw) = cancel_wait
+            && now >= cw.deadline
+            && (running.is_some() || ending.is_some())
+        {
+            if !cw.retried {
+                send(held, json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }));
+                cancel_wait = Some(CancelWait { deadline: now + timeouts.stop_timeout.saturating_sub(timeouts.stop_retry), retried: true });
+            } else {
+                cancel_wait = None;
+                running = None;
+                ending = None;
+                in_flight = None;
+                mark = None;
+                unconfirmed_deadline = None;
+                subagents.clear();
+                let ev = if std::mem::take(&mut unconfirmed_timed_out) {
+                    Event::Stopped { why: Some(UNCONFIRMED_WHY.into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None }
+                } else {
+                    let partial = said.take();
+                    if partial.trim().is_empty() {
+                        Event::Stopped { why: Some(CANCEL_STUCK_WHY.into()), ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None }
+                    } else {
+                        Event::Said { text: partial, kind: None, turn: None }
+                    }
+                };
+                emit(me, ev);
+            }
+        }
+        // Watchdog 2: an unconfirmed prompt that stays completely silent for `unconfirmed` is cancelled cleanly.
+        if let Some(when) = unconfirmed_deadline
+            && now >= when
+            && running.is_some()
+            && in_flight.is_some()
+            && cancel_wait.is_none()
+        {
+            unconfirmed_deadline = None;
+            unconfirmed_timed_out = true;
+            in_flight = None;
+            send(held, json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }));
+            cancel_wait = Some(CancelWait { deadline: now + timeouts.stop_retry, retried: false });
+        }
+        if retry_at.is_some_and(|when| now >= when) {
             retry_at = None;
         }
         if running.is_none()
@@ -630,18 +743,21 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                 next_id += 1;
                 running = Some(next_id);
                 said = Words::default();
+                cancel_wait = None;
+                unconfirmed_timed_out = false;
+                unconfirmed_deadline = Some(std::time::Instant::now() + timeouts.unconfirmed);
                 // where its tool's record stands as the turn begins: the turn is read from after here
                 mark = record.as_ref().and_then(|r| r.of.mark());
                 send(held, json!({ "jsonrpc": "2.0", "id": next_id, "method": "session/prompt", "params": { "sessionId": session, "prompt": [{ "type": "text", "text": prompt.text }] } }));
                 if prompt.attempt == 1 {
-                    post(me, Event::Working);
+                    emit(me, Event::Working);
                 }
                 in_flight = Some(prompt);
             }
     }
     // it ended with words of his still waiting: they never reached it, and he is told, not left thinking they did
     if !waiting.is_empty() {
-        post(me, Event::Stopped { why: Some(never_reached(waiting.len())), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None });
+        emit(me, Event::Stopped { why: Some(never_reached(waiting.len())), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None });
     }
 }
 
@@ -1016,8 +1132,13 @@ impl Subagents {
     }
 }
 
-/// Part of a turn as it goes: words of what it says, or a step it is taking.
+#[cfg(test)]
 fn on_update(update: &Value, said: &mut Words, me: &Agent) {
+    on_update_with(update, said, me, &mut post);
+}
+
+/// Part of a turn as it goes: words of what it says, or a step it is taking.
+fn on_update_with(update: &Value, said: &mut Words, me: &Agent, emit: &mut impl FnMut(&Agent, Event)) {
     match update["sessionUpdate"].as_str() {
         Some("agent_message_chunk") => match serde_json::from_value::<Block>(update["content"].clone()) {
             Ok(Block::Text { text }) => said.push(&text),
@@ -1030,7 +1151,7 @@ fn on_update(update: &Value, said: &mut Words, me: &Agent) {
         },
         Some("tool_call") => {
             if let Some(step) = tool_call_activity(said, update) {
-                post(me, step);
+                emit(me, step);
             }
         }
         // the title the tool made for the session by itself: the chat is called by it until he names it
@@ -1038,12 +1159,12 @@ fn on_update(update: &Value, said: &mut Words, me: &Agent) {
             if let Some(title) = update["title"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
                 let mut titled = me.clone();
                 titled.meta.insert(airband_core::agent::MADE_TITLE.into(), title.into());
-                post(&titled, Event::Checkin);
+                emit(&titled, Event::Checkin);
             }
         }
         // what the session takes as a command, in the tool's own words: it lists them as the session opens and
         // again when they change
-        Some("available_commands_update") => post(me, Event::Commands { list: listed(&update["availableCommands"]) }),
+        Some("available_commands_update") => emit(me, Event::Commands { list: listed(&update["availableCommands"]) }),
         _ => {}
     }
 }
@@ -1805,5 +1926,98 @@ mod tests {
         for kind in ["agent_message_chunk", "agent_thought_chunk", "tool_call", "plan"] {
             assert!(began_turn(&json!({ "sessionUpdate": kind })));
         }
+    }
+
+    fn fake_held() -> (Held, std::sync::mpsc::Sender<Msg>, Agent) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let held = Held {
+            id: "a1".into(),
+            harness: "test-acp".into(),
+            login: None,
+            cwd: "/tmp".into(),
+            rx,
+            tx: tx.clone(),
+            to_program: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            state: std::sync::Arc::new(std::sync::Mutex::new(crate::hold::State::Starting)),
+            errors: std::sync::Arc::new(std::sync::Mutex::new(String::new())),
+        };
+        let me = Agent { cwd: Some("/tmp".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a1", "test-acp") };
+        (held, tx, me)
+    }
+
+    #[test]
+    fn stop_while_idle_posts_interrupted_immediately() {
+        let (held, tx, me) = fake_held();
+        tx.send(Msg::Tell(Tell::Stop)).unwrap();
+        tx.send(Msg::Tell(Tell::End)).unwrap();
+        let mut events = Vec::new();
+        let fast = DriveTimeouts { stop_retry: Duration::from_millis(40), stop_timeout: Duration::from_millis(90), unconfirmed: Duration::from_millis(120) };
+        drive_with(&held, "s1", &me, VecDeque::new(), Settings { options: json!([]), modes: json!({}) }, fast, |_, ev| events.push(ev));
+        assert!(events.iter().any(|e| matches!(e, Event::Stopped { ended: Some(airband_core::agent::TurnEnded::Interrupted), .. })), "got {events:?}");
+    }
+
+    #[test]
+    fn cancel_timeout_ends_stuck_turn_without_hanging_forever() {
+        let (held, tx, me) = fake_held();
+        let tx_bg = tx.clone();
+        std::thread::spawn(move || {
+            tx_bg.send(Msg::Tell(Tell::Say("hello".into(), "r1".into()))).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            tx_bg.send(Msg::Tell(Tell::SendNow)).unwrap();
+            // ACP server ignores session/cancel completely; after stop_timeout, End closes the loop
+            std::thread::sleep(Duration::from_millis(160));
+            tx_bg.send(Msg::Tell(Tell::End)).unwrap();
+        });
+        let mut events = Vec::new();
+        let fast = DriveTimeouts { stop_retry: Duration::from_millis(40), stop_timeout: Duration::from_millis(90), unconfirmed: Duration::from_secs(5) };
+        drive_with(&held, "s1", &me, VecDeque::new(), Settings { options: json!([]), modes: json!({}) }, fast, |_, ev| events.push(ev));
+        assert!(
+            events.iter().any(|e| matches!(e, Event::Stopped { why: Some(w), ended: Some(airband_core::agent::TurnEnded::Interrupted), .. } if w == CANCEL_STUCK_WHY)),
+            "expected CANCEL_STUCK_WHY, got {events:?}"
+        );
+    }
+
+    #[test]
+    fn silent_unconfirmed_prompt_is_cancelled_and_reported_as_failed() {
+        let (held, tx, me) = fake_held();
+        let tx_bg = tx.clone();
+        std::thread::spawn(move || {
+            tx_bg.send(Msg::Tell(Tell::Say("hello".into(), "r1".into()))).unwrap();
+            // Wait past unconfirmed timeout (80ms) and simulate ACP answering cancelled to the auto-cancel
+            std::thread::sleep(Duration::from_millis(110));
+            tx_bg.send(Msg::Out(json!({ "jsonrpc": "2.0", "id": 11, "result": { "stopReason": "cancelled" } }).to_string())).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            tx_bg.send(Msg::Tell(Tell::End)).unwrap();
+        });
+        let mut events = Vec::new();
+        let fast = DriveTimeouts { stop_retry: Duration::from_millis(50), stop_timeout: Duration::from_millis(120), unconfirmed: Duration::from_millis(80) };
+        drive_with(&held, "s1", &me, VecDeque::new(), Settings { options: json!([]), modes: json!({}) }, fast, |_, ev| events.push(ev));
+        assert!(
+            events.iter().any(|e| matches!(e, Event::Stopped { why: Some(w), ended: Some(airband_core::agent::TurnEnded::Failed), .. } if w == UNCONFIRMED_WHY)),
+            "expected UNCONFIRMED_WHY, got {events:?}"
+        );
+    }
+
+    #[test]
+    fn confirmed_prompt_is_not_timed_out_by_unconfirmed_watchdog() {
+        let (held, tx, me) = fake_held();
+        let tx_bg = tx.clone();
+        std::thread::spawn(move || {
+            tx_bg.send(Msg::Tell(Tell::Say("hello".into(), "r1".into()))).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            // Confirm prompt with agent_thought_chunk before the 80ms unconfirmed deadline
+            tx_bg.send(Msg::Out(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1", "update": { "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "thinking" } } } }).to_string())).unwrap();
+            std::thread::sleep(Duration::from_millis(130));
+            tx_bg.send(Msg::Out(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "done!" } } } }).to_string())).unwrap();
+            tx_bg.send(Msg::Out(json!({ "jsonrpc": "2.0", "id": 11, "result": { "stopReason": "end_turn" } }).to_string())).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            tx_bg.send(Msg::Tell(Tell::End)).unwrap();
+        });
+        let mut events = Vec::new();
+        let fast = DriveTimeouts { stop_retry: Duration::from_millis(50), stop_timeout: Duration::from_millis(120), unconfirmed: Duration::from_millis(80) };
+        drive_with(&held, "s1", &me, VecDeque::new(), Settings { options: json!([]), modes: json!({}) }, fast, |_, ev| events.push(ev));
+        assert!(events.iter().any(|e| matches!(e, Event::Took { receipt } if receipt == "r1")), "expected Took, got {events:?}");
+        assert!(events.iter().any(|e| matches!(e, Event::Said { text, .. } if text == "done!")), "expected Said, got {events:?}");
+        assert!(!events.iter().any(|e| matches!(e, Event::Stopped { why: Some(w), .. } if w == UNCONFIRMED_WHY)), "must not time out confirmed turn: {events:?}");
     }
 }

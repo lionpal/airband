@@ -136,6 +136,42 @@ async fn sleep_one(app: &Arc<App>, id: &str, now: u64) {
     }
 }
 
+/// Close a wedged holder after a stuck cancel or unconfirmed-prompt timeout while keeping its chat and
+/// saved session intact, so the next turn (or any queued message) starts a fresh healthy process.
+pub(in crate::tower) async fn retire_wedged(app: &Arc<App>, id: &str) {
+    let lock = app.reviving.one_at_a_time(id);
+    let Ok(_one) = lock.try_lock() else { return };
+    let cfg = app.cfg();
+    let kept = {
+        let mut inner = app.change();
+        if inner.restarting.contains(id) {
+            return;
+        }
+        let Some(kept) = restartable(&inner, &cfg, id) else { return };
+        if kept.sleeping {
+            return;
+        }
+        let Some(k) = inner.held.iter_mut().find(|k| k.id == id && k.back.is_none() && !k.sleeping) else { return };
+        k.sleeping = true;
+        k.clone()
+    };
+    let closed = match close_holder(&kept).await {
+        Ok(()) => true,
+        Err(_) => edges::holder::absent(id).await,
+    };
+    let mut inner = app.change();
+    if closed {
+        if let Some(s) = inner.session(id) {
+            s.holder_pid = None;
+            s.agent.pid = None;
+            s.holder_missing = false;
+        }
+        log(format!("{}: retired wedged holder so the next turn starts clean", short_id(id)));
+    } else if let Some(k) = inner.held.iter_mut().find(|k| k.id == id) {
+        k.sleeping = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -28,7 +28,7 @@ mod starting;
 use carry::*;
 use starting::*;
 pub(super) use carry::{being_taken_over, can_take_over, carried_as, carried_on, carry_on, carry_on_ended_by_restart, carry_on_moved, holder_for, kept_for_take_over, take_over};
-pub(in crate::tower) use sleep::sleep_idle;
+pub(in crate::tower) use sleep::{retire_wedged, sleep_idle};
 pub(super) use starting::{New, ask_menu, start_as};
 #[cfg(test)]
 pub(super) use starting::start;
@@ -711,10 +711,12 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
             }
             s.interrupting = true;
         }
-        // Only Claude Code's stop is watched for a missing report. An ACP driver keeps trying a prompt its
-        // executor turned away through a stop, and says when the turn ends: its turn is not taken from it.
-        let watched = reports_end && s.agent.harness == crate::adapters::tools::claude_code::HARNESS;
-        (kept, questions, reports_end, watched.then_some(s.turn_ends))
+        // Claude Code gets an 8 s retry and 20 s overdue timeout. ACP handles its own 8 s / 20 s cancel
+        // watchdog inside the holder; the tower keeps a 45 s safety net so `interrupting` can never stay
+        // stuck forever if the holder itself hangs.
+        let claude_stop = reports_end && s.agent.harness == crate::adapters::tools::claude_code::HARNESS;
+        let stop_watch = reports_end.then_some((s.turn_ends, claude_stop));
+        (kept, questions, reports_end, stop_watch)
     };
     let stop = if queued.is_some() || peer.is_some() { crate::hold::Tell::SendNow } else { crate::hold::Tell::Stop };
     if tell_holder(&kept, stop).await.is_err() {
@@ -744,15 +746,20 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
     // its holder has written the stop to it (it said `taken`), and writes what comes next behind it: the program
     // reads the stop first, so what he said meanwhile can go at once
     drop(turn);
-    if let Some(ends) = stopping {
+    if let Some((ends, claude_stop)) = stopping {
         let (app, id, kept) = (app.clone(), id.to_string(), kept.clone());
         tokio::spawn(async move {
-            tokio::time::sleep(STOP_AGAIN).await;
-            if !still_stopping(&app, &id, ends) { return }
-            log(format!("{}: its tool has not reported the stop: asked again", short_id(&id)));
-            tell_holder(&kept, crate::hold::Tell::Stop).await.ok();
-            tokio::time::sleep(STOP_OVERDUE.saturating_sub(STOP_AGAIN)).await;
-            stop_overdue(&app, &id, ends);
+            if claude_stop {
+                tokio::time::sleep(STOP_AGAIN).await;
+                if !still_stopping(&app, &id, ends) { return }
+                log(format!("{}: its tool has not reported the stop: asked again", short_id(&id)));
+                tell_holder(&kept, crate::hold::Tell::Stop).await.ok();
+                tokio::time::sleep(STOP_OVERDUE.saturating_sub(STOP_AGAIN)).await;
+                stop_overdue(&app, &id, ends);
+            } else {
+                tokio::time::sleep(ACP_STOP_OVERDUE).await;
+                stop_overdue(&app, &id, ends);
+            }
         });
     }
     if reports_end { return Ok(()) }
@@ -772,6 +779,8 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
 /// How long after a stop its tool is asked again, and how long until the stop is taken as done without its word.
 const STOP_AGAIN: std::time::Duration = std::time::Duration::from_secs(8);
 const STOP_OVERDUE: std::time::Duration = std::time::Duration::from_secs(20);
+/// Tower-side safety net for ACP stops (past the holder's own 20 s cancel timeout and busy-retry window).
+const ACP_STOP_OVERDUE: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// Whether the stop asked of this turn is still waiting for its tool to say the turn ended.
 fn still_stopping(app: &Arc<App>, id: &str, ends: u64) -> bool {
