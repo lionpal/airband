@@ -69,6 +69,9 @@ pub(crate) struct Kept {
     /// Its holder was closed while idle: the chat stays on the radio and revives on the next turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::tower) sleeping: bool,
+    /// Other settings kept across sleep and restart (such as Plan or Speed), keyed by the holder's setting id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(in crate::tower) extra: BTreeMap<String, String>,
 }
 
 /// Is this session, as its own tool calls it, an agent the tower holds? Asked by a watcher that sees every

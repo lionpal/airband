@@ -702,6 +702,7 @@ mod typed_tests {
             back: None,
             deny: Vec::new(),
             sleeping: false,
+            extra: std::collections::BTreeMap::new(),
         });
         inner.told(
             "native-1",

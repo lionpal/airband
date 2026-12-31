@@ -11,7 +11,7 @@
         "program": [
           "npx",
           "-y",
-          "@agentclientprotocol/codex-acp@2.14.0"
+          "@agentclientprotocol/codex-acp@2.18.0"
         ],
         "installed": { "CODEX_PATH": "codex" }
       },

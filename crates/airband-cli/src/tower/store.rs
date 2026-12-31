@@ -1360,7 +1360,7 @@ mod tests {
         let s_a = inner.session("a").unwrap();
         (s_a.waiting, s_a.last_heard, s_a.subagents, s_a.model, s_a.effort, s_a.reports, s_a.told_upto) = (true, Some("m1".into()), 2, Some("Opus 5.5".into()), Some("high".into()), 3, 77);
         (s_a.queue, s_a.listed, s_a.hooked, s_a.turn) = (vec![Queued { line: "m2".into(), words: "and the tests".into() }], true, true, Some("turn-9".into()));
-        inner.held.push(held::Kept { id: "h1".into(), cwd: "/x/shop".into(), launcher: "some-launcher".into(), model: Some("haiku".into()), effort: Some("low".into()), session: Some("tool-session".into()), mode: Some("bypassPermissions".into()), back: None, deny: Vec::new(), sleeping: false });
+        inner.held.push(held::Kept { id: "h1".into(), cwd: "/x/shop".into(), launcher: "some-launcher".into(), model: Some("haiku".into()), effort: Some("low".into()), session: Some("tool-session".into()), mode: Some("bypassPermissions".into()), back: None, deny: Vec::new(), sleeping: false, extra: [("collaboration_mode".to_string(), "plan".to_string()), ("speed".to_string(), "fast".to_string())].into() });
         inner.tools = vec!["some-tool".into()];
         inner.links.made("a", "https://example.com/preview/7", Some("A preview".into()), Some("artifact".into()));
         inner.links.said("a", "m3", "The preview is up.");
@@ -1381,6 +1381,8 @@ mod tests {
         }
         // a tower that starts again carries a session he took over on in the mode it ran in
         assert_eq!(again.held[0].mode.as_deref(), Some("bypassPermissions"));
+        assert_eq!(again.held[0].extra.get("collaboration_mode").map(String::as_str), Some("plan"));
+        assert_eq!(again.held[0].extra.get("speed").map(String::as_str), Some("fast"));
         let aside: i64 = crate::lock::held(&s.db).query_row("select count(*) from state where key like '%.unreadable'", [], |r| r.get(0)).unwrap();
         assert_eq!(aside, 0, "nothing this build wrote is set aside as unreadable");
         let _ = std::fs::remove_file(path);

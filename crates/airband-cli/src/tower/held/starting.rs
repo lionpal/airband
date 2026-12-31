@@ -23,6 +23,14 @@ pub(super) fn learn(app: &App, inner: &mut Inner, launcher: &str, offers: airban
                 }
             }
         }
+        for (category, said) in offers.other {
+            let have = known.other.entry(category).or_default();
+            for choice in said {
+                if !have.iter().any(|h| h.id == choice.id) {
+                    have.push(choice);
+                }
+            }
+        }
     }
 }
 
@@ -274,8 +282,20 @@ pub(super) async fn revive(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
     reopen(app, kept, false).await
 }
 
+/// Re-apply saved extra settings (such as Plan or Speed) to a newly started holder. One its tool no longer
+/// accepts is logged and left at the tool's default so revival never fails.
+pub(super) async fn apply_extra(id: &str, extra: &BTreeMap<String, String>) {
+    for (setting, value) in extra {
+        let answer = edges::holder::set(id, setting, value).await;
+        if !matches!(answer, edges::holder::SetAnswer::Taken) {
+            log(format!("agent {}: {setting} was not restored ({answer:?})", short_id(id)));
+        }
+    }
+}
+
 pub(super) async fn reopen(app: &Arc<App>, kept: &Kept, fresh: bool) -> Result<(), String> {
     let started = spawn(app, kept, fresh).await.map_err(|e| e.to_string())?;
+    apply_extra(&kept.id, &kept.extra).await;
     let mut inner = app.change();
     if let Some(k) = inner.held.iter_mut().find(|k| k.id == kept.id) {
         k.session = started.session.or(k.session.take());
@@ -316,14 +336,16 @@ pub(in crate::tower) async fn start_as(app: &Arc<App>, id: String, launcher: &st
     if !a_team_can_hold(&app.read(), cwd) {
         return Err(NotStarted::Told("That folder has no name a team could have.".into()));
     }
-    let mut kept = Kept { id, cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode, back: None, deny, sleeping: false };
+    let mut kept = Kept { id, cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode, back: None, deny, sleeping: false, extra: BTreeMap::new() };
     let started = spawn(app, &kept, true).await?;
     kept.session = started.session;
     // the rest of what it starts with, set through its holder before it is given anything to do; one its tool
     // will not take is left as its tool has it, and the log says which
     for (setting, value) in &set {
         let answer = edges::holder::set(&kept.id, setting, value).await;
-        if !matches!(answer, edges::holder::SetAnswer::Taken) {
+        if matches!(answer, edges::holder::SetAnswer::Taken) {
+            kept.extra.insert(setting.clone(), value.clone());
+        } else {
             log(format!("a new agent's {setting} was not set ({answer:?})"));
         }
     }

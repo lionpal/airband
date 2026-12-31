@@ -27,6 +27,8 @@ struct Of {
     watched: Agent,
     /// For one the tower holds: what it was started or carried on with, by role (nothing passed: nothing).
     started: Vec<(airband_core::settings::Role, Option<String>)>,
+    /// Extra settings saved on `Kept` (such as Plan or Speed), keyed by the holder's setting id.
+    extra: BTreeMap<String, String>,
 }
 
 /// The settings its row declares: its tool's row, or for an agent held through the Agent Client Protocol whose
@@ -72,7 +74,7 @@ pub(super) fn listed(row: &RowSetting, said: Option<&[airband_core::tools::Choic
         match row.role {
             Role::Model => offers.models,
             Role::Effort => offers.efforts,
-            _ => Vec::new(),
+            _ => row.acp.as_deref().and_then(|cat| offers.other.get(cat).cloned()).unwrap_or_default(),
         }
     }
 }
@@ -96,7 +98,8 @@ fn shown(of: &Of, rows: &[RowSetting], held: Option<&[crate::hold::HeldSetting]>
             let listed = listed(row, said.map(|s| s.choices.as_slice()), offers);
             // one the tower holds: what its program last said, else what it was started with, else what its tool
             // always starts with; with none of these, the tool decided, and he is told so, never "not known"
-            let started = || of.started.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone());
+            let key = holder_key(row, launcher);
+            let started = || of.started.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone()).or_else(|| of.extra.get(key).cloned());
             // started in a value its tool takes only as it starts (Antigravity's skip permissions): that is how it
             // runs, whatever its program says now, which knows nothing of it
             let start_only = started().filter(|v| row.not_live.contains(v));
@@ -126,8 +129,9 @@ fn of_agent(app: &Arc<App>, agent: &str) -> Result<Of, String> {
     };
     let takes_over = held::can_take_over(&inner, s, &held::Holding::of(&cfg).carried);
     use airband_core::settings::Role;
+    let extra = kept.as_ref().map(|k| k.extra.clone()).unwrap_or_default();
     let started = kept.map(|k| vec![(Role::Model, k.model), (Role::Effort, k.effort), (Role::Access, k.mode)]).unwrap_or_default();
-    Ok(Of { harness: s.agent.harness.clone(), held, sleeping, takes_over, launcher_name, launcher, model: s.model.clone(), effort: s.effort.clone(), watched: s.agent.clone(), started })
+    Ok(Of { harness: s.agent.harness.clone(), held, sleeping, takes_over, launcher_name, launcher, model: s.model.clone(), effort: s.effort.clone(), watched: s.agent.clone(), started, extra })
 }
 
 /// Owned by the tower, independent of the tool's own permissions and defaults.
@@ -260,8 +264,9 @@ pub(super) async fn set(app: &Arc<App>, ask: SetSetting) -> Result<AgentSettings
         let busy = || Refused::Told("The chat changed. Check its permissions again.".into());
         let _one = lock.try_lock().map_err(|_| busy())?;
         let setting = checked(&now, &[], &ask)?;
+        let row = rows.iter().find(|r| r.id == setting.id).ok_or_else(busy)?;
         if !ask.confirmed || !needs_confirm(setting, &ask.value)
-            || !kept_takes(setting.role, &ask.value, of.launcher.as_ref()) || !edges::holder::absent(&agent).await {
+            || !kept_takes(row, &ask.value, of.launcher.as_ref()) || !edges::holder::absent(&agent).await {
             return Err(busy());
         }
         {
@@ -272,7 +277,7 @@ pub(super) async fn set(app: &Arc<App>, ask: SetSetting) -> Result<AgentSettings
                 || inner.restarting.contains(&agent) {
                 return Err(busy());
             }
-            changed(&mut inner, &agent, setting.role, &ask.value, of.launcher.as_ref());
+            changed(&mut inner, &agent, row, &ask.value, of.launcher.as_ref());
             inner.tell();
         }
         log(format!("setting: {} mode chosen for next launch (radio, asleep)", short_id(&agent)));
@@ -298,13 +303,13 @@ pub(super) async fn set(app: &Arc<App>, ask: SetSetting) -> Result<AgentSettings
     let key = holder_key(row, of.launcher.as_ref()).to_string();
     let was = setting.now.clone().unwrap_or_else(|| "?".into());
     if of.sleeping && edges::holder::absent(&agent).await {
-        if !kept_takes(row.role, &ask.value, of.launcher.as_ref()) {
+        if !kept_takes(row, &ask.value, of.launcher.as_ref()) {
             return Err(Refused::Told("Send a message to wake this agent before changing that setting.".into()));
         }
         log(format!("setting: {} {} {was}\u{2192}{} (radio, asleep)", short_id(&agent), setting.id, ask.value));
         {
             let mut inner = app.change();
-            changed(&mut inner, &agent, row.role, &ask.value, of.launcher.as_ref());
+            changed(&mut inner, &agent, row, &ask.value, of.launcher.as_ref());
             inner.tell();
         }
         return of_after(app, &agent).await;
@@ -331,7 +336,7 @@ pub(super) async fn set(app: &Arc<App>, ask: SetSetting) -> Result<AgentSettings
     log(format!("setting: {} {} {was}\u{2192}{} (radio)", short_id(&agent), setting.id, ask.value));
     {
         let mut inner = app.change();
-        changed(&mut inner, &agent, row.role, &ask.value, of.launcher.as_ref());
+        changed(&mut inner, &agent, row, &ask.value, of.launcher.as_ref());
         inner.tell();
     }
     of_after(app, &agent).await
@@ -351,36 +356,45 @@ fn sleeping_settings(inner: &state::Inner, rows: &[RowSetting], of: &Of) -> Vec<
         .unwrap_or_default();
     rows.iter()
         .filter(|row| tool_takes(row, launcher))
-        .map(|row| {
-            let now = of.started.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone());
-            crate::hold::HeldSetting {
-                id: holder_key(row, launcher).to_string(),
-                now,
-                choices: listed(row, None, offers.clone()),
+        .filter_map(|row| {
+            let key = holder_key(row, launcher);
+            let now = of.started.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone())
+                .or_else(|| of.extra.get(key).cloned());
+            let choices = listed(row, None, offers.clone());
+            if launcher.is_some_and(|l| l.says_its_settings()) && row.choices.is_empty() && choices.is_empty() && now.is_none() {
+                return None;
             }
+            Some(crate::hold::HeldSetting {
+                id: key.to_string(),
+                now,
+                choices,
+            })
         })
         .collect()
 }
 
-fn kept_takes(role: airband_core::settings::Role, value: &str, launcher: Option<&config::Launcher>) -> bool {
+fn kept_takes(row: &RowSetting, value: &str, launcher: Option<&config::Launcher>) -> bool {
     use airband_core::settings::Role;
-    match role {
+    match row.role {
         Role::Model | Role::Effort => true,
-        Role::Access => launcher.is_some_and(|l| l.in_mode(value).is_ok()),
-        _ => false,
+        Role::Access => launcher.is_some_and(|l| l.says_its_settings() || l.in_mode(value).is_ok()),
+        Role::Plan | Role::Speed => tool_takes(row, launcher),
     }
 }
 
 /// A setting of a held agent changed: it is carried on with it from now on, and a radio that holds its
 /// settings is told to ask again.
-fn changed(inner: &mut state::Inner, agent: &str, role: airband_core::settings::Role, value: &str, launcher: Option<&config::Launcher>) {
+fn changed(inner: &mut state::Inner, agent: &str, row: &RowSetting, value: &str, launcher: Option<&config::Launcher>) {
     use airband_core::settings::Role;
     if let Some(k) = inner.held.iter_mut().find(|k| k.id == agent) {
-        match role {
+        match row.role {
             Role::Model => k.model = Some(value.to_string()),
             Role::Effort => k.effort = Some(value.to_string()),
             // a mode its launcher can start it in again
-            Role::Access if launcher.is_some_and(|l| l.in_mode(value).is_ok()) => k.mode = Some(value.to_string()),
+            Role::Access if launcher.is_some_and(|l| l.says_its_settings() || l.in_mode(value).is_ok()) => k.mode = Some(value.to_string()),
+            Role::Plan | Role::Speed if tool_takes(row, launcher) => {
+                k.extra.insert(holder_key(row, launcher).to_string(), value.to_string());
+            }
             _ => {}
         }
     }
@@ -514,7 +528,7 @@ mod tests {
     }
     fn agent(held: bool, takes_over: bool, launcher: Option<config::Launcher>) -> Of {
         let launcher_name = launcher.as_ref().map(|l| l.name.clone());
-        Of { harness: "some-tool".into(), held, sleeping: false, takes_over, launcher_name, launcher, model: Some("Big".into()), effort: None, watched: crate::adapters::agent_with("a1", "some-tool"), started: Vec::new() }
+        Of { harness: "some-tool".into(), held, sleeping: false, takes_over, launcher_name, launcher, model: Some("Big".into()), effort: None, watched: crate::adapters::agent_with("a1", "some-tool"), started: Vec::new(), extra: BTreeMap::new() }
     }
     fn held_said(id: &str, now: &str) -> crate::hold::HeldSetting {
         crate::hold::HeldSetting { id: id.into(), now: Some(now.into()), choices: Vec::new() }
@@ -621,11 +635,52 @@ mod tests {
         let launcher = config::Launcher { with_mode: [("plan".to_string(), vec!["--plan".to_string()])].into(), ..lines_launcher(&["mode"]) };
         let count = |inner: &state::Inner| inner.roster_entries(&held::Holding::default())[0].settings;
         assert_eq!(count(&inner), 0);
-        changed(&mut inner, "a1", Role::Model, "model-big", Some(&launcher));
-        changed(&mut inner, "a1", Role::Access, "plan", Some(&launcher));
-        changed(&mut inner, "a1", Role::Access, "free", Some(&launcher));
+        let model_row = row("model", Role::Model, &[], &[]);
+        let mode_row = row("mode", Role::Access, &["plan", "free"], &[]);
+        changed(&mut inner, "a1", &model_row, "model-big", Some(&launcher));
+        changed(&mut inner, "a1", &mode_row, "plan", Some(&launcher));
+        changed(&mut inner, "a1", &mode_row, "free", Some(&launcher));
         assert_eq!(count(&inner), 3);
         let k = &inner.held[0];
         assert_eq!((k.model.as_deref(), k.mode.as_deref()), (Some("model-big"), Some("plan")), "a mode its launcher cannot start it in is not kept to carry it on");
+
+        // ACP tool (Codex): permissions, Plan, and Speed are all kept across sleep/restart and shown while sleeping
+        let acp = config::Launcher { name: "codex".into(), harness: "codex".into(), held: Some(config::Held::Acp { program: vec!["acp".into()], mode: None, with_mode: Default::default(), with_mode_env: Default::default(), installed: Default::default() }), ..Default::default() };
+        let plan_row = RowSetting { acp: Some("collaboration_mode".into()), ..row("plan", Role::Plan, &[], &[]) };
+        let speed_row = RowSetting { acp: Some("speed".into()), ..row("fast", Role::Speed, &[], &[]) };
+        let access_row = RowSetting { acp: Some("mode".into()), ..row("mode", Role::Access, &["agent", "agent-full-access"], &["agent-full-access"]) };
+        assert!(kept_takes(&plan_row, "plan", Some(&acp)));
+        assert!(kept_takes(&speed_row, "fast", Some(&acp)));
+        assert!(kept_takes(&access_row, "agent-full-access", Some(&acp)));
+        changed(&mut inner, "a1", &plan_row, "plan", Some(&acp));
+        changed(&mut inner, "a1", &speed_row, "fast", Some(&acp));
+        changed(&mut inner, "a1", &access_row, "agent-full-access", Some(&acp));
+        let k = &inner.held[0];
+        assert_eq!(k.mode.as_deref(), Some("agent-full-access"));
+        assert_eq!(k.extra.get("collaboration_mode").map(String::as_str), Some("plan"));
+        assert_eq!(k.extra.get("speed").map(String::as_str), Some("fast"));
+
+        let choice = |id: &str, name: &str| airband_core::tools::Choice { id: id.into(), name: name.into() };
+        inner.menus.insert(
+            "codex".into(),
+            airband_core::tools::Offers {
+                other: [
+                    ("collaboration_mode".to_string(), vec![choice("default", "Default"), choice("plan", "Plan")]),
+                    ("speed".to_string(), vec![choice("off", "Standard"), choice("fast", "Fast"), choice("ultrafast", "Ultrafast")]),
+                ]
+                .into(),
+                ..Default::default()
+            },
+        );
+        let of = Of { sleeping: true, extra: k.extra.clone(), started: vec![(Role::Access, k.mode.clone())], ..agent(true, false, Some(acp)) };
+        let rows = [access_row, plan_row, speed_row];
+        let asleep = sleeping_settings(&inner, &rows, &of);
+        let shown_asleep = shown(&of, &rows, Some(&asleep), &[]);
+        let plan_s = shown_asleep.iter().find(|s| s.id == "plan").unwrap();
+        let speed_s = shown_asleep.iter().find(|s| s.id == "fast").unwrap();
+        assert_eq!((plan_s.now.as_deref(), plan_s.shown.as_deref()), (Some("plan"), Some("Plan")));
+        assert_eq!(plan_s.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["default", "plan"]);
+        assert_eq!((speed_s.now.as_deref(), speed_s.shown.as_deref()), (Some("fast"), Some("Fast")));
+        assert_eq!(speed_s.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["off", "fast", "ultrafast"]);
     }
 }

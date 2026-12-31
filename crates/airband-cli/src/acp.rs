@@ -82,11 +82,58 @@ fn held_settings(options: &Value, modes: &Value) -> Vec<crate::hold::HeldSetting
 /// The protocol's word for a session's mode, which an agent may list as a setting or alone.
 const MODE: &str = "mode";
 
-/// What a session's settings say it can be set to.
-fn offers(options: &Value) -> Offers {
-    let of = |category| setting(options, category).map(|s| s.choices).unwrap_or_default();
-    let opens_with = [("model", MODEL), ("effort", EFFORT)].into_iter().filter_map(|(kind, category)| Some((kind.to_string(), setting(options, category)?.now?))).collect();
-    Offers { models: of(MODEL), efforts: of(EFFORT), opens_with }
+/// What a session's settings say it can be set to: its models, efforts, other ACP categories (such as
+/// `collaboration_mode` and `speed`), and what each opened with.
+fn offers(options: &Value, modes: &Value) -> Offers {
+    let mut models = Vec::new();
+    let mut efforts = Vec::new();
+    let mut opens_with = std::collections::BTreeMap::new();
+    let mut other = std::collections::BTreeMap::new();
+    for s in held_settings(options, modes) {
+        match s.id.as_str() {
+            MODEL => {
+                models = s.choices;
+                if let Some(now) = s.now {
+                    opens_with.insert("model".to_string(), now);
+                }
+            }
+            EFFORT => {
+                efforts = s.choices;
+                if let Some(now) = s.now {
+                    opens_with.insert("effort".to_string(), now);
+                }
+            }
+            category => {
+                if let Some(now) = s.now {
+                    opens_with.insert(category.to_string(), now);
+                }
+                if !s.choices.is_empty() {
+                    other.insert(category.to_string(), s.choices);
+                }
+            }
+        }
+    }
+    Offers { models, efforts, opens_with, other }
+}
+
+/// Add choices revealed after changing a session's model (such as speed tiers only offered on some models)
+/// without overwriting what a fresh session opened with.
+fn merge_offers(into: &mut Offers, from: Offers) {
+    for (have, said) in [(&mut into.models, from.models), (&mut into.efforts, from.efforts)] {
+        for choice in said {
+            if !have.iter().any(|h| h.id == choice.id) {
+                have.push(choice);
+            }
+        }
+    }
+    for (category, said) in from.other {
+        let have = into.other.entry(category).or_default();
+        for choice in said {
+            if !have.iter().any(|h| h.id == choice.id) {
+                have.push(choice);
+            }
+        }
+    }
 }
 
 /// What he asked for that the agent does not have: the setting, and the agent's own ids for what it can be.
@@ -104,13 +151,14 @@ pub(crate) fn run(held: &Held, session: Option<String>, mode: Option<&str>, aske
     // If a tool filters inherited variables, its MCP server and shell commands still
     // descend from this session's holder. The tower can resolve that process on the roster.
     let me = airband_core::agent::Agent { pid: Some(std::process::id()), cwd: Some(held.cwd.clone()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(held.id.clone(), held.harness.clone()) };
-    // What it can be set to, as it opens. Then what he asked for.
-    let offered = offers(&made["configOptions"]);
+    // What it can be set to, as it opens. Then what he asked for, merging any choices revealed for that model.
+    let modes = made["modes"].clone();
+    let mut offered = offers(&made["configOptions"], &modes);
     let settings = opening.set_asked(&session, made["configOptions"].clone(), &asked)?;
+    merge_offers(&mut offered, offers(&settings, &modes));
     #[cfg(windows)]
     drop(startup);
     held.ready(Some(session.clone()), offered);
-    let modes = made["modes"].clone();
     held.settings(held_settings(&settings, &modes));
     post(&me, Event::Checkin);
     if let Some(commands) = opening.commands.take() {
@@ -133,7 +181,7 @@ pub(crate) fn menu(held: &Held) -> Result<(), String> {
     let mut opening = Opening { held, early: VecDeque::new(), commands: None };
     let (_, made) = opening.open(None, None)?;
     let options = &made["configOptions"];
-    let menu = crate::hold::Menu { offers: offers(options), settings: held_settings(options, &made["modes"]) };
+    let menu = crate::hold::Menu { offers: offers(options, &made["modes"]), settings: held_settings(options, &made["modes"]) };
     let line = serde_json::to_string(&menu).map_err(|e| e.to_string())?;
     writeln!(std::io::stdout(), "{line}").map_err(|e| e.to_string())
 }
@@ -1580,21 +1628,36 @@ mod tests {
     fn what_a_session_can_be_set_to_is_what_the_agent_lists_under_the_protocols_own_words() {
         let options = json!([
             { "id": "m", "category": "model", "type": "select", "currentValue": "one", "options": [{ "value": "one", "name": "One" }, { "group": "g", "name": "More", "options": [{ "value": "two", "name": "Two" }] }] },
-            { "id": "reasoning", "category": "thought_level", "type": "select", "currentValue": "low", "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }] },
+            { "id": "reasoning", "category": "thought_level", "type": "select", "currentValue": "low", "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }, { "value": "persistent", "name": "Persistent" }] },
+            { "id": "fast-mode", "category": "speed", "type": "select", "currentValue": "off", "options": [{ "value": "off", "name": "Standard" }, { "value": "fast", "name": "Fast" }] },
+            { "id": "collaboration_mode", "category": "collaboration_mode", "type": "select", "currentValue": "default", "options": [{ "value": "default", "name": "Default" }, { "value": "plan", "name": "Plan" }] },
             { "id": "mode", "category": "mode", "type": "select", "currentValue": "plan", "options": [{ "value": "plan", "name": "Plan" }] },
             { "id": "model-ish", "name": "Model", "type": "select", "currentValue": "x", "options": [{ "value": "x", "name": "X" }] }
         ]);
-        let o = offers(&options);
+        let o = offers(&options, &Value::Null);
         assert_eq!(o.models.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["one", "two"]);
-        assert_eq!(o.efforts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Low", "High"]);
+        assert_eq!(o.efforts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Low", "High", "Persistent"]);
+        assert_eq!(o.other.get("speed").unwrap().iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["off", "fast"]);
+        assert_eq!(o.other.get("collaboration_mode").unwrap().iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["default", "plan"]);
         let s = setting(&options, EFFORT).unwrap();
         assert_eq!((s.id.as_str(), s.now.as_deref()), ("reasoning", Some("low")));
         // what it opens with when nothing is asked for: the tool's own default, said as such
-        assert_eq!(o.opens_with, [("effort".to_string(), "low".to_string()), ("model".to_string(), "one".to_string())].into());
+        assert_eq!(o.opens_with, [("collaboration_mode".to_string(), "default".to_string()), ("effort".to_string(), "low".to_string()), ("mode".to_string(), "plan".to_string()), ("model".to_string(), "one".to_string()), ("speed".to_string(), "off".to_string())].into());
+        // switching to a model that reveals an extra speed tier merges the new choice without losing existing ones or opens_with
+        let after_model = json!([
+            { "id": "m", "category": "model", "type": "select", "currentValue": "two", "options": [{ "value": "one", "name": "One" }, { "value": "two", "name": "Two" }] },
+            { "id": "reasoning", "category": "thought_level", "type": "select", "currentValue": "high", "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }] },
+            { "id": "fast-mode", "category": "speed", "type": "select", "currentValue": "off", "options": [{ "value": "off", "name": "Standard" }, { "value": "fast", "name": "Fast" }, { "value": "ultrafast", "name": "Ultrafast" }] }
+        ]);
+        let mut merged = o.clone();
+        merge_offers(&mut merged, offers(&after_model, &Value::Null));
+        assert_eq!(merged.efforts.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["low", "high", "persistent"]);
+        assert_eq!(merged.other.get("speed").unwrap().iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["off", "fast", "ultrafast"]);
+        assert_eq!(merged.opens_with.get("model").map(String::as_str), Some("one"));
         // an agent that lists nothing offers nothing
-        assert_eq!(offers(&Value::Null), Offers::default());
+        assert_eq!(offers(&Value::Null, &Value::Null), Offers::default());
         use crate::hold::SettingKind;
-        assert_eq!(no_such(SettingKind::Effort, "huge", Some(&s)).said(), "it has no effort called huge. It can be low, high");
+        assert_eq!(no_such(SettingKind::Effort, "huge", Some(&s)).said(), "it has no effort called huge. It can be low, high, persistent");
         assert_eq!(no_such(SettingKind::Model, "x", None).said(), "it cannot be given a model");
         // said to the tower as what it is, and worded there: never as words read back
         let no = no_such(SettingKind::Effort, "huge", Some(&s));

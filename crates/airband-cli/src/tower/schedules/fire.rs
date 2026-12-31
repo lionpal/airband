@@ -547,7 +547,7 @@ async fn carry_on(app: &Arc<App>, s: &Schedule, agent: &str) -> Result<(), Strin
         let l = cfg.launchers.get(launcher.as_str()).cloned().ok_or_else(|| format!("no launcher called {} is configured", launcher.as_str()))?;
         crate::tower::defaults::for_launcher(app, launcher.as_str(), &l, &s.settings.iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect())?
     };
-    let kept = held::Kept { id: agent.to_string(), cwd: s.cwd.clone(), launcher: launcher.as_str().to_string(), model: new.model, effort: new.effort, mode: new.mode, deny: s.deny.clone(), ..held::Kept::default() };
+    let kept = held::Kept { id: agent.to_string(), cwd: s.cwd.clone(), launcher: launcher.as_str().to_string(), model: new.model, effort: new.effort, mode: new.mode, deny: s.deny.clone(), extra: new.set.into_iter().collect(), ..held::Kept::default() };
     held::carry_on_moved(app, kept, &s.harness).await.map_err(|e| format!("its agent has ended and could not be carried on: {e}"))
 }
 

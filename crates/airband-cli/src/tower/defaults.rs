@@ -83,7 +83,12 @@ fn tools_from(app: &App, tools: &[airband_core::catalog::Tool]) -> Vec<ToolDefau
                     let opens = match row.role {
                         airband_core::settings::Role::Model => offers.opens_with.get("model").cloned(),
                         airband_core::settings::Role::Effort => offers.opens_with.get("effort").cloned(),
-                        _ => None,
+                        _ => row
+                            .acp
+                            .as_deref()
+                            .and_then(|cat| offers.opens_with.get(cat))
+                            .filter(|v| row.choices.is_empty() || row.choices.iter().any(|c| c.id == **v))
+                            .cloned(),
                     };
                     let choices = agent_settings::listed(&row, None, offers.clone());
                     match rows.iter_mut().find(|(r, _, _)| r.id == row.id) {
@@ -335,19 +340,47 @@ mod tests {
         let of = |role: Role| tools_from(&app, &tools).into_iter().find(|t| t.harness == "codex").unwrap().settings.into_iter().find(|s| s.role == role).unwrap();
         assert!(of(Role::Model).choices.is_empty(), "nothing yet: it has not been asked");
         let choice = |id: &str| Choice { id: id.into(), name: id.to_uppercase() };
-        let offers = airband_core::tools::Offers { models: vec![choice("sol"), choice("astra")], efforts: vec![choice("low"), choice("high")], opens_with: [("model".to_string(), "sol".to_string()), ("effort".to_string(), "low".to_string())].into() };
+        let offers = airband_core::tools::Offers {
+            models: vec![choice("sol"), choice("astra")],
+            efforts: vec![choice("low"), choice("high"), choice("persistent")],
+            opens_with: [
+                ("model".to_string(), "sol".to_string()),
+                ("effort".to_string(), "low".to_string()),
+                ("collaboration_mode".to_string(), "default".to_string()),
+                ("speed".to_string(), "off".to_string()),
+            ]
+            .into(),
+            other: [
+                ("collaboration_mode".to_string(), vec![choice("default"), choice("plan")]),
+                ("speed".to_string(), vec![choice("off"), choice("fast")]),
+            ]
+            .into(),
+        };
         held::learn_menu(&app, "c", offers);
-        let (model, effort) = (of(Role::Model), of(Role::Effort));
+        let (model, effort, plan, speed) = (of(Role::Model), of(Role::Effort), of(Role::Plan), of(Role::Speed));
         assert_eq!(model.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["sol", "astra"]);
-        assert_eq!((model.opens_with.as_deref(), effort.opens_with.as_deref()), (Some("sol"), Some("low")));
+        assert_eq!(effort.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["low", "high", "persistent"]);
+        assert_eq!(plan.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["default", "plan"]);
+        assert_eq!(speed.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["off", "fast"]);
+        assert_eq!(
+            (model.opens_with.as_deref(), effort.opens_with.as_deref(), plan.opens_with.as_deref(), speed.opens_with.as_deref()),
+            (Some("sol"), Some("low"), Some("default"), Some("off"))
+        );
         assert!(app.cfg().agent_defaults.of("codex").is_empty(), "the tool's own default is not made his");
-        // then a chat opens on another model and names only it: the list keeps every model, and the tool's own
-        // default stays what it said when asked
-        let one = airband_core::tools::Offers { models: vec![choice("astra"), choice("nova")], efforts: Vec::new(), opens_with: [("model".to_string(), "astra".to_string())].into() };
+        // then a chat opens on another model and names only it (plus an extra speed tier): every list keeps
+        // what it knew, adds new choices, and the tool's own default stays what it said when asked
+        let one = airband_core::tools::Offers {
+            models: vec![choice("astra"), choice("nova")],
+            efforts: Vec::new(),
+            opens_with: [("model".to_string(), "astra".to_string()), ("speed".to_string(), "fast".to_string())].into(),
+            other: [("speed".to_string(), vec![choice("off"), choice("fast"), choice("ultrafast")])].into(),
+        };
         held::learn_from_chat(&app, "c", one);
         let model = of(Role::Model);
         assert_eq!(model.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["sol", "astra", "nova"], "a model it named is added; none is let go");
         assert_eq!(model.opens_with.as_deref(), Some("sol"), "what a chat is on is not the tool's default");
-        assert_eq!(of(Role::Effort).choices.len(), 2);
+        assert_eq!(of(Role::Effort).choices.len(), 3);
+        assert_eq!(of(Role::Speed).choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["off", "fast", "ultrafast"]);
+        assert_eq!(of(Role::Speed).opens_with.as_deref(), Some("off"));
     }
 }
