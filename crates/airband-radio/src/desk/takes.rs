@@ -39,7 +39,7 @@ impl Desk {
 
 /// Hear a take again from its recording, by what he has chosen to listen with now, and send what was heard as
 /// he aimed it. Blocks while it is heard.
-fn hear_and_send(shared: &Arc<Shared>, id: &str, aim: crate::takes::Aim) {
+pub(super) fn hear_and_send(shared: &Arc<Shared>, id: &str, aim: crate::takes::Aim) {
     let side = Side { shared: shared.clone() };
     let heard = crate::ears::Ears::new(shared.senses.clone()).hear_again(&side, id);
     match heard {

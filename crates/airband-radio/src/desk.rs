@@ -132,6 +132,7 @@ mod tests;
 mod unstarted;
 mod uploads;
 mod view;
+mod watch;
 
 pub use notice::*;
 pub use opening::*;

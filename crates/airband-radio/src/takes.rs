@@ -330,6 +330,32 @@ impl Takes {
         Recorder { id, file, end: Endpointer::new(crate::ears::RATE), spoke: false, finished: false, ended: false, bytes: 0, unflushed: 0, on: self.on }
     }
 
+    /// Save an already-recorded 16 kHz mono 16-bit PCM clip (for example from Apple Watch Walkie-Talkie)
+    /// as a take ready to transcribe and deliver through the normal listening pipeline.
+    pub(crate) fn keep_pcm(&self, pcm16: &[u8], aim: Aim) -> Option<String> {
+        if pcm16.is_empty() {
+            return None;
+        }
+        let mut rec = self.begin(aim);
+        if rec.file.is_none() {
+            self.delete(&rec.id);
+            return None;
+        }
+        if let Some(msg) = rec.keep(pcm16) {
+            self.say(msg);
+            self.delete(&rec.id);
+            return None;
+        }
+        rec.flush();
+        let id = rec.id.clone();
+        self.stage(&id, |t| {
+            t.spoke = true;
+            t.bytes = rec.bytes;
+            t.stage = Stage::Unheard { why: Unheard::Interrupted };
+        });
+        Some(id)
+    }
+
     /// The microphone has closed on a take, and this is what the listening made of it.
     #[cfg(test)]
     pub(crate) fn ended(&self, rec: Recorder, got: crate::ears::Got) -> Listened {

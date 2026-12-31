@@ -26,6 +26,11 @@ struct AirbandApp: App {
                 .environmentObject(model)
                 .onAppear { Timings.mark("shown") }
                 .onOpenURL { model.open($0) }
+                .onContinueUserActivity(WatchWire.openMessageActivityType) { activity in
+                    let agent = activity.userInfo?[WatchWire.activityAgentKey] as? String ?? ""
+                    let message = activity.userInfo?[WatchWire.activityMessageKey] as? String
+                    model.openFromWatch(agentId: agent, messageId: message)
+                }
                 .tint(Palette.signal)
                 .preferredColorScheme(.dark)
         }

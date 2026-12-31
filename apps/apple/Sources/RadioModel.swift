@@ -181,6 +181,9 @@ import AppKit
         loadCatalog(dir: dir.path)
         Self.protectTakes(dataDir: dir.path)
         desk = Desk.open(dataDir: dir.path, host: self)
+        #if os(iOS)
+        WatchBridge.shared.attach(to: self)
+        #endif
         desk.restoreUnstartedClosed(kept: UserDefaults.standard.stringArray(forKey: "airband.unstarted.closed") ?? [])
         Timings.mark("desk-open")
         #if DEBUG
@@ -873,6 +876,7 @@ import AppKit
             #if os(iOS)
             // the icon's number: the agents waiting on him, whenever the core's count of them changes
             if now.badge != view.badge, let badge = now.badge { Push.setBadge(badge) }
+            WatchBridge.shared.pushSnapshot()
             #endif
             #if DEBUG
             var now = now
@@ -995,6 +999,19 @@ import AppKit
     /// Open the microphone for him to talk, unless it is open already; with a question, about that question.
     func openMic(about question: ChatMessage? = nil) {
         Task { @MainActor in if self.view.mic == .shut { await self.talk(about: question) } }
+    }
+
+    /// Open a specific agent and optionally expand a long message when handed off from Apple Watch.
+    func openFromWatch(agentId: String, messageId: String?) {
+        if !agentId.isEmpty {
+            let room = member(agentId)?.room.id
+            look(room: room, agent: agentId)
+        }
+        if let messageId, !messageId.isEmpty {
+            chosenWhole[messageId] = true
+            let core: Desk = desk
+            Self.deskQueue.async { core.openWhole(messageId: messageId) }
+        }
     }
 
     /// An address the app was opened with: a pairing link, or what the Talk tile and a banner open it with.

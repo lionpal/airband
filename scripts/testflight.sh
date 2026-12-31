@@ -37,6 +37,7 @@ TEAM_ID="${TEAM_ID:-6LYK439Z4F}"
 BUNDLE_ID="dev.airband.app"
 NOTIFY_ID="dev.airband.app.notify"
 WIDGETS_ID="dev.airband.app.widgets"
+WATCH_ID="dev.airband.app.watchkitapp"
 # shellcheck disable=SC1091
 [[ -f "$APP/.env.testflight" ]] && source "$APP/.env.testflight"
 : "${ASC_KEY_ID:?set ASC_KEY_ID (apps/apple/.env.testflight)}" "${ASC_ISSUER_ID:?set ASC_ISSUER_ID}" "${ASC_KEY_PATH:?set ASC_KEY_PATH}"
@@ -99,8 +100,10 @@ profile() { # profile <bundle id> <file>: make it, print its name
 PROFILE="$(profile "$BUNDLE_ID" airband_appstore.mobileprovision)"
 NOTIFY_PROFILE="$(profile "$NOTIFY_ID" airband_notify_appstore.mobileprovision)"
 WIDGETS_PROFILE="$(profile "$WIDGETS_ID" airband_widgets_appstore.mobileprovision)"
+WATCH_PROFILE="$(profile "$WATCH_ID" airband_watch_appstore.mobileprovision)"
 echo "✓ $PROFILE"
 echo "✓ $NOTIFY_PROFILE"
+echo "✓ $WATCH_PROFILE"
 # what the app's profile grants, read as the entitlement it is (its key under Entitlements), never found in its text
 security cms -D -i "$BUILD/profiles/airband_appstore.mobileprovision" > "$BUILD/profiles/airband_appstore.plist"
 security cms -D -i "$BUILD/profiles/airband_notify_appstore.mobileprovision" > "$BUILD/profiles/airband_notify_appstore.plist"
@@ -128,7 +131,7 @@ echo "▸ Archiving…"
 rm -rf "$ARCHIVE"
 # the build's own status decides, not the filter on its output (pipefail is on; grep finding nothing is not a failure)
 xcodebuild -project "$APP/Airband.xcodeproj" -scheme Airband -configuration Release -destination 'generic/platform=iOS' \
-  -archivePath "$ARCHIVE" AIRBAND_RUST_TARGET="$RUST_TARGET" DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual AIRBAND_APP_PROFILE="$PROFILE" AIRBAND_NOTIFY_PROFILE="$NOTIFY_PROFILE" AIRBAND_WIDGETS_PROFILE="$WIDGETS_PROFILE" "${COMMUNICATION[@]}" \
+  -archivePath "$ARCHIVE" AIRBAND_RUST_TARGET="$RUST_TARGET" DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual AIRBAND_APP_PROFILE="$PROFILE" AIRBAND_NOTIFY_PROFILE="$NOTIFY_PROFILE" AIRBAND_WIDGETS_PROFILE="$WIDGETS_PROFILE" AIRBAND_WATCH_PROFILE="$WATCH_PROFILE" "${COMMUNICATION[@]}" \
   "CODE_SIGN_IDENTITY=$SIGN_AS" archive | { grep -E "error|warning: .*deprecated|ARCHIVE (SUCCEEDED|FAILED)" || true; }
 [[ -d "$ARCHIVE" ]] || { echo "✗ no archive was made"; exit 1; }
 echo "✓ $ARCHIVE"
@@ -143,7 +146,7 @@ cat > "$BUILD/ExportOptions.plist" <<PLIST
   <key>teamID</key><string>$TEAM_ID</string>
   <key>signingStyle</key><string>manual</string>
   <key>signingCertificate</key><string>$SIGN_AS</string>
-  <key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$PROFILE</string><key>$NOTIFY_ID</key><string>$NOTIFY_PROFILE</string><key>$WIDGETS_ID</key><string>$WIDGETS_PROFILE</string></dict>
+  <key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$PROFILE</string><key>$NOTIFY_ID</key><string>$NOTIFY_PROFILE</string><key>$WIDGETS_ID</key><string>$WIDGETS_PROFILE</string><key>$WATCH_ID</key><string>$WATCH_PROFILE</string></dict>
   <key>uploadSymbols</key><true/>
   <key>destination</key><string>export</string>
 </dict></plist>

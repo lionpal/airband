@@ -40,6 +40,7 @@ IDS = {
     "dev.airband.app": ("airband", ["PUSH_NOTIFICATIONS", "APP_GROUPS"]),
     "dev.airband.app.notify": ("airband notifications", ["APP_GROUPS"]),
     "dev.airband.app.widgets": ("airband widgets", ["APP_GROUPS"]),
+    "dev.airband.app.watchkitapp": ("airband watch", []),
 }
 
 

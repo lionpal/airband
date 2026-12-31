@@ -6,6 +6,8 @@ options:
     iOS: "18.0"
     # and 15 on a Mac, for the same model
     macOS: "15.0"
+    # 11: Double Tap (.handGestureShortcut) and verticalPage triage deck on Apple Watch
+    watchOS: "11.0"
 packages:
   NanoListening:
     path: NanoListening
@@ -70,6 +72,8 @@ targets:
     dependencies:
       - target: Notify
       - target: Widgets
+      - target: AirbandWatch
+        embed: true
       - package: PhononCoreML
         product: PhononCoreML
       - package: NanoListening
@@ -131,8 +135,8 @@ targets:
         AirbandKeychainGroup: $(AIRBAND_KEYCHAIN_GROUP)
         AirbandKeychainPrivate: $(AIRBAND_KEYCHAIN_PRIVATE)
         AirbandAppGroup: $(AIRBAND_APP_GROUP)
-        # a notification shown as a message from the agent, with its badge as the sender's picture
-        NSUserActivityTypes: [INSendMessageIntent]
+        # a notification shown as a message from the agent, with its badge as the sender's picture, plus Watch Handoff
+        NSUserActivityTypes: [INSendMessageIntent, dev.airband.app.open-message]
   # The Mac app: the same screens and the same core as the phone's, laid out as on an iPad, with what only a
   # phone has (the car, the lock screen's banners, the camera, background time) left out, and the Mac's own way
   # in their place where one is needed (apps/apple/Mac). Not the tower: that is airband-cli, apart from this.
@@ -152,6 +156,7 @@ targets:
           - AppDelegate.swift
           - Contact.swift
           - RadioModel+Banners.swift
+          - WatchBridge.swift
       - Shared
       # the lock screen's banners are a phone's (NeedsYou.swift keeps them to iOS); the addresses the app opens with are both's
       - Live
@@ -261,6 +266,37 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+  # Companion Apple Watch app: triage cards with smart truncation, Double Tap answering, and Walkie-Talkie
+  # over WatchConnectivity. Pure SwiftUI: none of the Rust core is linked here.
+  AirbandWatch:
+    type: application
+    platform: watchOS
+    scheme: {}
+    sources:
+      - path: Watch
+        excludes: ["Info.plist"]
+      - path: Common/WatchProtocol.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.airband.app.watchkitapp
+        PRODUCT_NAME: AirbandWatch
+        PROVISIONING_PROFILE_SPECIFIER: $(AIRBAND_WATCH_PROFILE)
+        TARGETED_DEVICE_FAMILY: "4"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+        OTHER_LDFLAGS: ""
+    info:
+      path: Watch/Info.plist
+      properties:
+        CFBundleDisplayName: airband
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: dev.airband.app
+        WKRunsIndependentlyOfCompanionApp: false
+        ITSAppUsesNonExemptEncryption: false
+        NSMicrophoneUsageDescription: airband listens on your Apple Watch when you use Walkie-Talkie or reply to an agent.
+        NSUserActivityTypes: [dev.airband.app.open-message]
   # The phone's own Swift rules, run on the simulator inside the app: xcodebuild test -scheme AirbandTests
   AirbandTests:
     type: bundle.unit-test
