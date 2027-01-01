@@ -192,3 +192,15 @@ fn every_version_a_doc_names_is_one_spoken_and_the_newest_is_named() {
     let architecture = read("ARCHITECTURE.md");
     assert!(architecture.contains(&airband_core::radio::SPEAKS.schema()), "ARCHITECTURE.md's drawing names {}", airband_core::radio::SPEAKS.schema());
 }
+
+#[test]
+fn play_manifest_has_no_android_auto_entry() {
+    let forbidden = ["com.google.android.gms.car", "automotive_app_desc", "android.hardware.type.automotive", "androidx.car", "carappservice", "android.car."];
+    for path in ["apps/android/app/src/play/AndroidManifest.xml", "apps/android/app/src/main/AndroidManifest.xml"] {
+        let lower = read(path).to_ascii_lowercase();
+        for marker in forbidden {
+            assert!(!lower.contains(marker), "{path} must not declare Android Auto / car entry `{marker}`");
+        }
+    }
+    assert!(!root().join("apps/android/app/src/play/res/xml/automotive_app_desc.xml").exists(), "automotive_app_desc.xml must stay removed");
+}

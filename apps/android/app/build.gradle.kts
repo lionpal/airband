@@ -120,6 +120,35 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
 }
 
+// Google Play rejects Android Auto declarations for apps outside supported car categories: fail any Play build
+// if the final merged manifest (including entries merged from libraries) contains a car or automotive entry.
+val forbiddenCarManifestMarkers = listOf(
+    "com.google.android.gms.car",
+    "automotive_app_desc",
+    "android.hardware.type.automotive",
+    "androidx.car",
+    "CarAppService",
+    "android.car.",
+)
+tasks.configureEach {
+    val isPlayManifestTask = name.startsWith("process") && name.contains("Play") && name.contains("Manifest")
+    if (isPlayManifestTask) {
+        doLast {
+            val manifests = outputs.files.asFileTree.matching { include("**/AndroidManifest.xml") }.files
+            if (manifests.isEmpty()) {
+                throw GradleException("$name produced no AndroidManifest.xml to verify against car entries")
+            }
+            for (manifest in manifests) {
+                val text = manifest.readText()
+                val found = forbiddenCarManifestMarkers.filter { text.contains(it, ignoreCase = true) }
+                if (found.isNotEmpty()) {
+                    throw GradleException("Merged Play manifest ${manifest.path} contains forbidden Android Auto / car entry: ${found.joinToString()}")
+                }
+            }
+        }
+    }
+}
+
 /// The options the Play build gives Firebase, from the google-services.json local.properties names as `firebase.config`;
 /// empty when there is none.
 fun firebaseOptions(): Map<String, String> {
