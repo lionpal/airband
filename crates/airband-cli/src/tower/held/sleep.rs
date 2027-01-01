@@ -438,4 +438,63 @@ mod tests {
         assert_eq!(kept.model.as_deref(), Some("claude-opus-4-6"));
         assert!(kept.sleeping, "updating setting did not wake sleeping holder");
     }
+
+    #[tokio::test]
+    async fn wedged_acp_stop_with_partial_text_keeps_words_and_retires_holder_before_next_message() {
+        let app = crate::tower::http::tests::app_with(
+            "wedged-acp-partial",
+            serde_json::json!({
+                "launchers": {
+                    "codex": {
+                        "harness": "codex",
+                        "argv": ["codex"],
+                        "held": { "by": "acp", "program": ["codex"] }
+                    }
+                }
+            }),
+        );
+        let agent = Agent { cwd: Some("/w/shop".into()), pid: Some(4242), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("w1", "codex") };
+        {
+            let mut inner = app.change();
+            inner.check_in(&agent).unwrap();
+            let s = inner.session("w1").unwrap();
+            s.waiting = false;
+            s.interrupting = true;
+            s.holder_pid = Some(4242);
+            inner.held.push(Kept {
+                id: "w1".into(),
+                cwd: "/w/shop".into(),
+                launcher: "codex".into(),
+                session: Some("native-w1".into()),
+                sleeping: false,
+                ..Kept::default()
+            });
+        }
+        // Events emitted by acp::drive_with when Stop times out after partial output.
+        intake::take(&app, AgentEvent::new(agent.clone(), Event::Activity { text: "Partial work before hanging.".into(), commentary: true })).unwrap();
+        intake::take(&app, AgentEvent::new(agent.clone(), Event::Stopped {
+            why: Some(crate::acp::CANCEL_STUCK_WHY.into()),
+            ended: Some(airband_core::agent::TurnEnded::Interrupted),
+            failure: None,
+            resets: None,
+        })).unwrap();
+
+        // Wait for the spawned retire_wedged + peers::turn_ended task to finish.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if app.read().kept_held("w1").is_some_and(|k| k.sleeping) && app.read().find("w1").is_some_and(|s| s.waiting) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+
+        let inner = app.read();
+        assert!(inner.log.iter().any(|e| e.full == "Partial work before hanging."), "partial text must be kept in chat: {:?}", inner.log.iter().map(|e| &e.full).collect::<Vec<_>>());
+        assert!(inner.log.iter().any(|e| e.full.contains(crate::acp::CANCEL_STUCK_WHY)), "reset notice must be posted");
+        let kept = inner.kept_held("w1").expect("kept record preserved for next turn");
+        assert!(kept.sleeping, "wedged holder must be retired (marked sleeping) before next message");
+        let s = inner.find("w1").expect("session preserved");
+        assert!(s.holder_pid.is_none() && s.agent.pid.is_none(), "stale holder pid must be cleared");
+        assert!(s.waiting && !s.interrupting, "turn must be released cleanly after holder retirement");
+    }
 }

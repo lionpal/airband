@@ -480,7 +480,7 @@ fn drive_with(
     let record = Record::of(held, me, session);
     // where the record stood as the running turn began, and a turn ended by the protocol and not yet by the record
     let (mut mark, mut ending) = (None::<u64>, None::<Ending>);
-    let (mut cancel_wait, mut unconfirmed_deadline, mut unconfirmed_timed_out) = (None::<CancelWait>, None::<std::time::Instant>, false);
+    let (mut cancel_wait, mut unconfirmed_deadline, mut unconfirmed_timed_out, mut wedged) = (None::<CancelWait>, None::<std::time::Instant>, false, false);
     loop {
         let next_deadline = [
             retry_at.filter(|_| running.is_none() && ending.is_none()),
@@ -707,17 +707,16 @@ fn drive_with(
                 mark = None;
                 unconfirmed_deadline = None;
                 subagents.clear();
-                let ev = if std::mem::take(&mut unconfirmed_timed_out) {
-                    Event::Stopped { why: Some(UNCONFIRMED_WHY.into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None }
+                wedged = true;
+                if std::mem::take(&mut unconfirmed_timed_out) {
+                    emit(me, Event::Stopped { why: Some(UNCONFIRMED_WHY.into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None });
                 } else {
                     let partial = said.take();
-                    if partial.trim().is_empty() {
-                        Event::Stopped { why: Some(CANCEL_STUCK_WHY.into()), ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None }
-                    } else {
-                        Event::Said { text: partial, kind: None, turn: None }
+                    if !partial.trim().is_empty() {
+                        emit(me, Event::Activity { text: partial, commentary: true });
                     }
-                };
-                emit(me, ev);
+                    emit(me, Event::Stopped { why: Some(CANCEL_STUCK_WHY.into()), ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None });
+                }
             }
         }
         // Watchdog 2: an unconfirmed prompt that stays completely silent for `unconfirmed` is cancelled cleanly.
@@ -736,7 +735,8 @@ fn drive_with(
         if retry_at.is_some_and(|when| now >= when) {
             retry_at = None;
         }
-        if running.is_none()
+        if !wedged
+            && running.is_none()
             && ending.is_none()
             && retry_at.is_none()
             && let Some(prompt) = waiting.pop_front() {
@@ -2048,5 +2048,50 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, Event::Took { receipt } if receipt == "r1")), "expected Took, got {events:?}");
         assert!(events.iter().any(|e| matches!(e, Event::Said { text, .. } if text == "done!")), "expected Said, got {events:?}");
         assert!(!events.iter().any(|e| matches!(e, Event::Stopped { why: Some(w), .. } if w == UNCONFIRMED_WHY)), "must not time out confirmed turn: {events:?}");
+    }
+
+    #[test]
+    fn cancel_timeout_with_partial_text_keeps_words_and_resets_stuck_process() {
+        let (held, tx, me) = fake_held();
+        let (ev_tx, ev_rx) = std::sync::mpsc::channel();
+        let tx_bg = tx.clone();
+        std::thread::spawn(move || {
+            tx_bg.send(Msg::Tell(Tell::Say("hello".into(), "r1".into()))).unwrap();
+            while let Ok(ev) = ev_rx.recv() {
+                if matches!(ev, Event::Working) { break; }
+            }
+            // Agent streams partial text, then ignores session/cancel after Stop; a follow-up message is queued.
+            tx_bg.send(Msg::Out(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Partial work before hanging." } } } }).to_string())).unwrap();
+            while let Ok(ev) = ev_rx.recv() {
+                if matches!(ev, Event::Took { .. }) { break; }
+            }
+            tx_bg.send(Msg::Tell(Tell::SendNow)).unwrap();
+            tx_bg.send(Msg::Tell(Tell::Say("next message".into(), "r2".into()))).unwrap();
+            while let Ok(ev) = ev_rx.recv() {
+                if matches!(ev, Event::Stopped { why: Some(ref w), .. } if w == CANCEL_STUCK_WHY) { break; }
+            }
+            // Give the loop a moment to ensure the queued follow-up is NOT sent into the stuck process.
+            std::thread::sleep(Duration::from_millis(40));
+            tx_bg.send(Msg::Tell(Tell::End)).unwrap();
+        });
+        let mut events = Vec::new();
+        let fast = DriveTimeouts { stop_retry: Duration::from_millis(40), stop_timeout: Duration::from_millis(120), unconfirmed: Duration::from_secs(5) };
+        drive_with(&held, "s1", &me, VecDeque::new(), Settings { options: json!([]), modes: json!({}) }, fast, |_, ev| {
+            let _ = ev_tx.send(ev.clone());
+            events.push(ev);
+        });
+        assert!(
+            events.iter().any(|e| matches!(e, Event::Activity { text, commentary: true } if text == "Partial work before hanging.")),
+            "expected partial text preserved as commentary Activity, got {events:?}"
+        );
+        assert!(
+            events.iter().any(|e| matches!(e, Event::Stopped { why: Some(w), ended: Some(airband_core::agent::TurnEnded::Interrupted), .. } if w == CANCEL_STUCK_WHY)),
+            "expected CANCEL_STUCK_WHY so tower retires wedged holder, got {events:?}"
+        );
+        assert_eq!(
+            events.iter().filter(|e| matches!(e, Event::Working)).count(),
+            1,
+            "queued next message must not be sent into the wedged process: {events:?}"
+        );
     }
 }
