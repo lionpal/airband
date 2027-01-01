@@ -1959,18 +1959,26 @@ mod tests {
     #[test]
     fn cancel_timeout_ends_stuck_turn_without_hanging_forever() {
         let (held, tx, me) = fake_held();
+        let (ev_tx, ev_rx) = std::sync::mpsc::channel();
         let tx_bg = tx.clone();
         std::thread::spawn(move || {
             tx_bg.send(Msg::Tell(Tell::Say("hello".into(), "r1".into()))).unwrap();
-            std::thread::sleep(Duration::from_millis(20));
+            while let Ok(ev) = ev_rx.recv() {
+                if matches!(ev, Event::Working) { break; }
+            }
             tx_bg.send(Msg::Tell(Tell::SendNow)).unwrap();
-            // ACP server ignores session/cancel completely; after stop_timeout, End closes the loop
-            std::thread::sleep(Duration::from_millis(160));
+            // ACP server ignores session/cancel completely; wait for stop_timeout to end the turn
+            while let Ok(ev) = ev_rx.recv() {
+                if matches!(ev, Event::Stopped { .. }) { break; }
+            }
             tx_bg.send(Msg::Tell(Tell::End)).unwrap();
         });
         let mut events = Vec::new();
-        let fast = DriveTimeouts { stop_retry: Duration::from_millis(40), stop_timeout: Duration::from_millis(90), unconfirmed: Duration::from_secs(5) };
-        drive_with(&held, "s1", &me, VecDeque::new(), Settings { options: json!([]), modes: json!({}) }, fast, |_, ev| events.push(ev));
+        let fast = DriveTimeouts { stop_retry: Duration::from_millis(40), stop_timeout: Duration::from_millis(120), unconfirmed: Duration::from_secs(5) };
+        drive_with(&held, "s1", &me, VecDeque::new(), Settings { options: json!([]), modes: json!({}) }, fast, |_, ev| {
+            let _ = ev_tx.send(ev.clone());
+            events.push(ev);
+        });
         assert!(
             events.iter().any(|e| matches!(e, Event::Stopped { why: Some(w), ended: Some(airband_core::agent::TurnEnded::Interrupted), .. } if w == CANCEL_STUCK_WHY)),
             "expected CANCEL_STUCK_WHY, got {events:?}"
@@ -1980,18 +1988,27 @@ mod tests {
     #[test]
     fn silent_unconfirmed_prompt_is_cancelled_and_reported_as_failed() {
         let (held, tx, me) = fake_held();
+        let (ev_tx, ev_rx) = std::sync::mpsc::channel();
         let tx_bg = tx.clone();
         std::thread::spawn(move || {
             tx_bg.send(Msg::Tell(Tell::Say("hello".into(), "r1".into()))).unwrap();
-            // Wait past unconfirmed timeout (80ms) and simulate ACP answering cancelled to the auto-cancel
-            std::thread::sleep(Duration::from_millis(110));
+            while let Ok(ev) = ev_rx.recv() {
+                if matches!(ev, Event::Working) { break; }
+            }
+            // Wait past unconfirmed timeout (100ms) and simulate ACP answering cancelled to the auto-cancel
+            std::thread::sleep(Duration::from_millis(160));
             tx_bg.send(Msg::Out(json!({ "jsonrpc": "2.0", "id": 11, "result": { "stopReason": "cancelled" } }).to_string())).unwrap();
-            std::thread::sleep(Duration::from_millis(20));
+            while let Ok(ev) = ev_rx.recv() {
+                if matches!(ev, Event::Stopped { .. }) { break; }
+            }
             tx_bg.send(Msg::Tell(Tell::End)).unwrap();
         });
         let mut events = Vec::new();
-        let fast = DriveTimeouts { stop_retry: Duration::from_millis(50), stop_timeout: Duration::from_millis(120), unconfirmed: Duration::from_millis(80) };
-        drive_with(&held, "s1", &me, VecDeque::new(), Settings { options: json!([]), modes: json!({}) }, fast, |_, ev| events.push(ev));
+        let fast = DriveTimeouts { stop_retry: Duration::from_millis(80), stop_timeout: Duration::from_millis(400), unconfirmed: Duration::from_millis(100) };
+        drive_with(&held, "s1", &me, VecDeque::new(), Settings { options: json!([]), modes: json!({}) }, fast, |_, ev| {
+            let _ = ev_tx.send(ev.clone());
+            events.push(ev);
+        });
         assert!(
             events.iter().any(|e| matches!(e, Event::Stopped { why: Some(w), ended: Some(airband_core::agent::TurnEnded::Failed), .. } if w == UNCONFIRMED_WHY)),
             "expected UNCONFIRMED_WHY, got {events:?}"
@@ -2001,21 +2018,33 @@ mod tests {
     #[test]
     fn confirmed_prompt_is_not_timed_out_by_unconfirmed_watchdog() {
         let (held, tx, me) = fake_held();
+        let (ev_tx, ev_rx) = std::sync::mpsc::channel();
         let tx_bg = tx.clone();
         std::thread::spawn(move || {
             tx_bg.send(Msg::Tell(Tell::Say("hello".into(), "r1".into()))).unwrap();
-            std::thread::sleep(Duration::from_millis(20));
-            // Confirm prompt with agent_thought_chunk before the 80ms unconfirmed deadline
+            while let Ok(ev) = ev_rx.recv() {
+                if matches!(ev, Event::Working) { break; }
+            }
+            // Confirm prompt immediately with agent_thought_chunk well before the unconfirmed deadline
             tx_bg.send(Msg::Out(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1", "update": { "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "thinking" } } } }).to_string())).unwrap();
-            std::thread::sleep(Duration::from_millis(130));
+            while let Ok(ev) = ev_rx.recv() {
+                if matches!(ev, Event::Took { .. } | Event::Stopped { .. }) { break; }
+            }
+            // Sleep past the unconfirmed deadline to prove the watchdog stays disarmed once confirmed
+            std::thread::sleep(Duration::from_millis(320));
             tx_bg.send(Msg::Out(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "done!" } } } }).to_string())).unwrap();
             tx_bg.send(Msg::Out(json!({ "jsonrpc": "2.0", "id": 11, "result": { "stopReason": "end_turn" } }).to_string())).unwrap();
-            std::thread::sleep(Duration::from_millis(20));
+            while let Ok(ev) = ev_rx.recv() {
+                if matches!(ev, Event::Said { .. } | Event::Stopped { .. }) { break; }
+            }
             tx_bg.send(Msg::Tell(Tell::End)).unwrap();
         });
         let mut events = Vec::new();
-        let fast = DriveTimeouts { stop_retry: Duration::from_millis(50), stop_timeout: Duration::from_millis(120), unconfirmed: Duration::from_millis(80) };
-        drive_with(&held, "s1", &me, VecDeque::new(), Settings { options: json!([]), modes: json!({}) }, fast, |_, ev| events.push(ev));
+        let fast = DriveTimeouts { stop_retry: Duration::from_millis(100), stop_timeout: Duration::from_millis(400), unconfirmed: Duration::from_millis(250) };
+        drive_with(&held, "s1", &me, VecDeque::new(), Settings { options: json!([]), modes: json!({}) }, fast, |_, ev| {
+            let _ = ev_tx.send(ev.clone());
+            events.push(ev);
+        });
         assert!(events.iter().any(|e| matches!(e, Event::Took { receipt } if receipt == "r1")), "expected Took, got {events:?}");
         assert!(events.iter().any(|e| matches!(e, Event::Said { text, .. } if text == "done!")), "expected Said, got {events:?}");
         assert!(!events.iter().any(|e| matches!(e, Event::Stopped { why: Some(w), .. } if w == UNCONFIRMED_WHY)), "must not time out confirmed turn: {events:?}");
