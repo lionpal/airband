@@ -308,3 +308,77 @@ fn saved_logins_from_before_versions_read_and_a_newer_builds_are_never_written_o
     assert!(saved::forget(&b.here, "b@x").is_err());
     assert_eq!(std::fs::read_to_string(&list).unwrap(), newer);
 }
+
+#[test]
+fn cleared_tokens_without_ended_flag_count_as_signed_out_and_switch_restores_saved_login() {
+    let b = bench(ProbeLog::default());
+    // Saved vault has fresh tokens for a@x, while live .credentials.json has empty tokens and no `loginEnded` flag.
+    put_saved(&b, "a@x", login("a-fresh", "r-fresh", true));
+    put_live(&b, "a@x", json!({ "accessToken": "", "refreshToken": "", "expiresAt": 0 }));
+
+    assert_eq!(live::who(&b.here, &["a@x".into()]).unwrap(), live::Live::Out);
+    let (accounts, _) = list_reporting(&b.here, false, &|_| {});
+    assert_eq!(accounts.len(), 1);
+    assert!(!accounts[0].live, "cleared live tokens must not show as active/in use");
+
+    // Switching to a@x restores the fresh saved login instead of treating it as a no-op or saving empty tokens.
+    let handle = switch_in(&b.here, "a@x").unwrap();
+    drop(handle);
+    let live_blob: Value = serde_json::from_str(&b.here.vault.read(&live_item(), "me").unwrap().unwrap()).unwrap();
+    assert_eq!(live_blob["claudeAiOauth"]["accessToken"], "a-fresh");
+    assert_eq!(live_blob["claudeAiOauth"]["refreshToken"], "r-fresh");
+    assert_eq!(saved::refresh_token_of(&b.here, "a@x").as_deref(), Some("r-fresh"));
+}
+
+#[test]
+fn apply_live_updates_signed_out_or_same_account_but_leaves_other_live_account_alone() {
+    let b = bench(ProbeLog::default());
+    let acct_a = json!({ "accountUuid": "u-a", "emailAddress": "a@x", "organizationUuid": "o-1" });
+    let acct_b = json!({ "accountUuid": "u-b", "emailAddress": "b@x", "organizationUuid": "o-1" });
+
+    // 1. Live signed out (cleared tokens): re-adding a@x refreshes live credentials immediately.
+    put_live(&b, "a@x", json!({ "accessToken": "", "refreshToken": "", "expiresAt": 0 }));
+    let fresh_a = login("a-new", "r-a-new", true);
+    put_saved(&b, "a@x", fresh_a.clone());
+    apply_live_if_inactive_or_same(&b.here, "a@x", &fresh_a, &acct_a);
+    let live_blob: Value = serde_json::from_str(&b.here.vault.read(&live_item(), "me").unwrap().unwrap()).unwrap();
+    assert_eq!(live_blob["claudeAiOauth"]["accessToken"], "a-new");
+
+    // 2. Live on a@x, adding a different account b@x: live a@x stays untouched.
+    let fresh_b = login("b-new", "r-b-new", true);
+    put_saved(&b, "b@x", fresh_b.clone());
+    apply_live_if_inactive_or_same(&b.here, "b@x", &fresh_b, &acct_b);
+    let live_blob: Value = serde_json::from_str(&b.here.vault.read(&live_item(), "me").unwrap().unwrap()).unwrap();
+    assert_eq!(live_blob["claudeAiOauth"]["accessToken"], "a-new");
+
+    // 3. Live on a@x, re-adding a@x with newer tokens: live a@x updates to the newer tokens.
+    let newer_a = login("a-newer", "r-a-newer", true);
+    put_saved(&b, "a@x", newer_a.clone());
+    apply_live_if_inactive_or_same(&b.here, "a@x", &newer_a, &acct_a);
+    let live_blob: Value = serde_json::from_str(&b.here.vault.read(&live_item(), "me").unwrap().unwrap()).unwrap();
+    assert_eq!(live_blob["claudeAiOauth"]["accessToken"], "a-newer");
+}
+
+#[test]
+fn saved_account_with_cleared_tokens_reports_sign_in_again_and_refuses_switch() {
+    let b = bench(ProbeLog::default());
+    put_live(&b, "a@x", login("a-access", "r-a", true));
+    put_saved(&b, "a@x", login("a-access", "r-a", true));
+    put_saved(&b, "b@x", json!({ "accessToken": "", "refreshToken": "", "expiresAt": 0 }));
+    // Even if a fresh cached snapshot exists for b@x, cleared tokens must report SignInAgain.
+    let who_b = identity(&b.here, "b@x", false);
+    let now = airband_core::clock::now_ms();
+    usage_cache::record_snapshot_in(&b.here.usage_dir, TOOL, &who_b, "b@x", vec![Limit { name: "week".into(), used: 0.0, resets_at: Some(now + 600_000) }], now - 1_000, "test-box");
+
+    let (accounts, _) = list_reporting(&b.here, false, &|_| {});
+    let row_b = accounts.iter().find(|a| a.id == "b@x").unwrap();
+    assert!(!row_b.live);
+    assert!(row_b.limits.is_empty());
+    assert!(row_b.problem.as_deref().is_some_and(|p| p.contains("Sign in again")), "{:?}", row_b.problem);
+
+    let err = switch_in(&b.here, "b@x").unwrap_err();
+    assert!(err.said().contains("Sign in again"), "{}", err.said());
+    // Live account a@x stays untouched.
+    let live_blob: Value = serde_json::from_str(&b.here.vault.read(&live_item(), "me").unwrap().unwrap()).unwrap();
+    assert_eq!(live_blob["claudeAiOauth"]["accessToken"], "a-access");
+}

@@ -15,15 +15,22 @@ pub(super) fn blob(here: &Here) -> Res<Option<Map<String, Value>>> {
     }
 }
 
-/// Some tools leave the account in place after signing out. Only an explicit end with both
-/// tokens cleared is a sign-out. A missing field or an expired token could still hide a login.
+/// Whether a login object has been signed out, either via an explicit `ended` flag or by clearing
+/// both tokens to empty strings. Missing fields or expired non-empty tokens still count as present.
+pub(super) fn is_signed_out(here: &Here, login: &Value) -> bool {
+    let fields = &here.o.login;
+    let ended = fields.ended.as_ref().and_then(|key| here.field(login, key)).is_some();
+    let cleared = login.get(&fields.access).and_then(Value::as_str) == Some("")
+        && login.get(&fields.refresh).and_then(Value::as_str) == Some("");
+    ended || cleared
+}
+
+/// Some tools leave the account in place after signing out, either with an explicit `ended` flag
+/// or by clearing both tokens to empty strings. A missing field or an expired token could still
+/// hide a login, so only explicit empty strings for both tokens count as cleared.
 pub(super) fn oauth<'a>(here: &Here, blob: &'a Map<String, Value>) -> Option<&'a Value> {
     let login = blob.get(&here.o.login_key)?;
-    let fields = &here.o.login;
-    let ended = fields.ended.as_ref().and_then(|key| here.field(login, key)).is_some()
-        && login[&fields.access] == ""
-        && login[&fields.refresh] == "";
-    (!ended).then_some(login)
+    (!is_signed_out(here, login)).then_some(login)
 }
 
 /// The account record in the tool's account file.

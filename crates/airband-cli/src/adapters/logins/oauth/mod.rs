@@ -388,14 +388,16 @@ fn keep_saved_in(here: &Here, book: &UsageBook) -> bool {
             if !is_live && matches!(&live, Live::Unknown) {
                 continue;
             }
+            let saved_oauth = (!is_live)
+                .then(|| saved::entry(here, &email).ok().and_then(|e| e.get(&here.o.login_key).cloned()))
+                .flatten();
+            if saved_oauth.as_ref().is_some_and(|o| live::is_signed_out(here, o)) {
+                continue;
+            }
             let who = identity(here, &email, is_live);
             let cached = account_key(&here.tool, &who, &email).and_then(|k| book.get(&k));
             let reset_due = cached.is_some_and(|c| c.needs_reset_refresh(now));
-            let token_due = !is_live
-                && saved::entry(here, &email)
-                    .ok()
-                    .and_then(|e| e.get(&here.o.login_key).cloned())
-                    .is_some_and(|o| token_needs_keepalive(here, &o, now_i64));
+            let token_due = saved_oauth.as_ref().is_some_and(|o| token_needs_keepalive(here, o, now_i64));
             let stale_due = !is_live && cached.is_none_or(|c| now.saturating_sub(c.observed_at) >= KEEPALIVE_EVERY_MS);
             if reset_due || token_due || stale_due {
                 // After an expiration time passes, or when refreshing a nearing-expiry token, run a quick
@@ -454,17 +456,19 @@ fn list_reporting(here: &Here, force_fresh: bool, done: &(dyn Fn(&Account) + Syn
             .map(|e| {
                 let is_live = live == Live::Known(e.clone());
                 let who = identity(here, &e, is_live);
-                let token_due = !is_live
-                    && saved::entry(here, &e)
-                        .ok()
-                        .and_then(|entry| entry.get(&here.o.login_key).cloned())
-                        .is_some_and(|o| token_needs_keepalive(here, &o, airband_core::clock::now_ms() as i64));
-                (e, who, is_live, token_due)
+                let saved_oauth = (!is_live)
+                    .then(|| saved::entry(here, &e).ok().and_then(|entry| entry.get(&here.o.login_key).cloned()))
+                    .flatten();
+                let signed_out = saved_oauth.as_ref().is_some_and(|o| live::is_signed_out(here, o));
+                let token_due = !signed_out
+                    && saved_oauth.as_ref().is_some_and(|o| token_needs_keepalive(here, o, airband_core::clock::now_ms() as i64));
+                (e, who, is_live, token_due, signed_out)
             })
             .collect();
         match (&live, accounts.len()) {
             (Live::Unknown, _) => notes.push(format!("Could not tell which account {} is using. Choose an account to switch to it.", here.tool())),
             (_, 0) => notes.push(format!("{} is not signed in on this computer.", here.tool())),
+            (Live::Out, _) => notes.push(format!("{} is signed out on this computer. Choose an account to sign back in.", here.tool())),
             (_, 1) => notes.push("To add another account, on the computer: airband accounts add".into()),
             _ => {}
         }
@@ -481,9 +485,14 @@ fn list_reporting(here: &Here, force_fresh: bool, done: &(dyn Fn(&Account) + Syn
     let accounts = std::thread::scope(|s| {
         let checks: Vec<_> = ready
             .into_iter()
-            .map(|(email, who, is_live, token_due)| {
+            .map(|(email, who, is_live, token_due, signed_out)| {
                 let cached = account_key(&here.tool, &who, &email).and_then(|k| book.get(&k)).cloned();
                 s.spawn(move || {
+                    if signed_out {
+                        let row = Account { id: email.clone(), harness: here.tool.clone(), label: email, identity: who, live: false, limits: Vec::new(), problem: Some(Trouble::SignInAgain.said()) };
+                        done(&row);
+                        return row;
+                    }
                     // Fresh observation from this computer or a peer: serve immediately in 0 ms!
                     let max_age = if is_live { ACTIVE_FRESH_MS } else { INACTIVE_FRESH_MS };
                     if !force_fresh
@@ -550,7 +559,12 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
         };
 
         let target_entry = saved::entry(here, &target).map_err(Trouble::not_switched)?;
-        let incoming = target_entry.get(&here.o.login_key).cloned().ok_or(Trouble::SignInAgain).map_err(Trouble::not_switched)?;
+        let incoming = target_entry
+            .get(&here.o.login_key)
+            .filter(|o| !live::is_signed_out(here, o))
+            .cloned()
+            .ok_or(Trouble::SignInAgain)
+            .map_err(Trouble::not_switched)?;
         let acct = target_entry
             .get(saved::RECORD)
             .filter(|a| a[&here.o.account_id_field].is_string())
@@ -719,7 +733,11 @@ fn add_in(here: &Here, sign_in: &[String]) -> Res<String> {
         let oauth = blob.get(&here.o.login_key).cloned().ok_or("The sign-in saved no login for an account.")?;
         let acct = live::oauth_account(here, &tmp.join(&here.o.account_file)).ok_or("The sign-in saved no account record.")?;
         let email = acct.get(&here.o.account_email).and_then(|e| e.as_str()).map(String::from).ok_or("The account record has no email.")?;
-        locked(here, || saved::keep(here, &email, &oauth, &acct))??;
+        locked(here, || -> Res<()> {
+            saved::keep(here, &email, &oauth, &acct)?;
+            apply_live_if_inactive_or_same(here, &email, &oauth, &acct);
+            Ok(())
+        })??;
         Ok(email)
     })();
     if let Ok(user) = here.user()
@@ -731,6 +749,36 @@ fn add_in(here: &Here, sign_in: &[String]) -> Res<String> {
         eprintln!("The sign-in's folder could not be removed ({e}). It is {}.", tmp.display());
     }
     result
+}
+
+/// When adding or re-authenticating an account while the live tool is signed out or already on
+/// that same account, apply the fresh login to the live credentials file as well; leave any other
+/// live account untouched.
+fn apply_live_if_inactive_or_same(here: &Here, email: &str, oauth: &Value, acct: &Value) {
+    let should_apply = match live::who(here, &saved::index(here).unwrap_or_default()) {
+        Ok(Live::Out) => true,
+        Ok(Live::Known(current)) if current.eq_ignore_ascii_case(email) => true,
+        _ => false,
+    };
+    if !should_apply {
+        return;
+    }
+    let Ok(user) = here.user() else { return };
+    let mut blob = match live::blob(here) {
+        Ok(b) => b.unwrap_or_default(),
+        Err(_) => return,
+    };
+    blob.insert(here.o.login_key.clone(), oauth.clone());
+    if here.vault.write(&here.live, user, &Value::Object(blob).to_string()).is_err() {
+        return;
+    }
+    if here.account_file.is_file()
+        && let Ok(record) = live::with_oauth_account(here, &here.account_file, acct)
+        && let Err(e) = live::write_account_file(&here.account_file, record)
+    {
+        eprintln!("airband: the account file could not be updated for the live login: {e}");
+    }
+    remember(here, email);
 }
 
 pub(crate) fn forget(tool: &str, o: Service, id: &str) -> Result<String, String> {
