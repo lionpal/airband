@@ -178,12 +178,14 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .term.peer-hit { animation: peerhit 0.85s ease-out; }
 @keyframes hit { 0% { box-shadow: 0 0 0 0 rgba(244, 244, 240, 0.6); border-color: var(--ink); } 100% { box-shadow: 0 0 0 16px rgba(244, 244, 240, 0); } }
 @keyframes peerhit { 0% { box-shadow: 0 0 0 0 rgba(61, 220, 151, 0.55); border-color: var(--signal); } 100% { box-shadow: 0 0 0 14px rgba(61, 220, 151, 0); } }
-/* A picture opened to look at properly. It covers the feed and nothing else: the talk button stays where it is,
+/* A picture opened to look at properly. It covers the feed while keeping the bottom bar and live transcript above it,
    so he can say what he thinks of it while he is looking. */
-.look { position: absolute; left: 0; right: 0; top: 0; bottom: 142px; background: rgba(5, 5, 6, 0.96); display: flex; align-items: center; justify-content: center; opacity: 0; transform: scale(0.96); transition: opacity 0.22s, transform 0.22s; pointer-events: none; border-radius: 46px 46px 0 0; z-index: 4; }
+.look { position: absolute; inset: 0; padding: 62px 24px 180px; background: rgba(5, 5, 6, 0.96); display: flex; align-items: center; justify-content: center; opacity: 0; transform: scale(0.96); transition: opacity 0.22s, transform 0.22s; pointer-events: none; border-radius: 46px; z-index: 4; }
 .look.open { opacity: 1; transform: none; }
-.look svg { width: 232px; height: 415px; border-radius: 22px; }
+.look svg { width: auto; height: min(415px, 100%); max-width: 100%; border-radius: 22px; }
 .look::after { content: "✕"; position: absolute; top: 26px; right: 20px; width: 30px; height: 30px; border-radius: 50%; background: rgba(244, 244, 240, 0.16); color: var(--ink); font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.phone.rec .ab-wash { z-index: 5; }
+.phone .ab-heard, .phone .ab-bar { z-index: 6; }
 /* The + at the bottom left opens a small grid: attach a photo or a video, then the things he says all the time,
    with one of his own across the bottom. One more tap sends it. */
 .quick { z-index: 4; position: absolute; left: 14px; right: 14px; bottom: 104px; padding: 8px; border-radius: 24px; background: #17191A; border: 1px solid #2A2C2D; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; opacity: 0; transform: translateY(14px) scale(0.92); transform-origin: 12% 100%; transition: opacity 0.18s, transform 0.24s cubic-bezier(0.2, 1.3, 0.4, 1); pointer-events: none; box-shadow: 0 18px 44px rgba(0, 0, 0, 0.7); }
@@ -196,7 +198,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .qm.on { background: var(--ink); color: var(--ground); transform: scale(1.03); }
 .feed, .ab-pins { transition: opacity 0.2s; }
 .picking .feed, .picking .ab-pins { opacity: 0.22; }
-.tap { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(244, 244, 240, 0.35); opacity: 0; pointer-events: none; z-index: 5; }
+.tap { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(244, 244, 240, 0.35); opacity: 0; pointer-events: none; z-index: 7; }
 .tap.go { animation: tap 0.55s ease-out; }
 @keyframes tap { from { transform: scale(0.3); opacity: 0.9; } to { transform: scale(1.5); opacity: 0; } }
 @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 55% { opacity: 0.42; transform: scale(0.8); } }
@@ -1557,9 +1559,6 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     touch(thumb);
     await wait(260);
     big.innerHTML = SHOTS[0];
-    // it covers the feed down to the line of what he is saying, wherever that falls in this browser's fonts:
-    // a fixed distance from the bottom left a sliver of the last line showing on some phones
-    big.style.bottom = Math.max(0, phone.clientHeight - $("heard").offsetTop + 3) + "px";
     big.classList.add("open");
     await wait(1100);
     await listen(text, a.short);
