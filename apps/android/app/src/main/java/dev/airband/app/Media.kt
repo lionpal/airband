@@ -200,17 +200,21 @@ object PictureLoader {
 /// there is, the phone's or his computer's (`pictureFile`).
 @Composable
 fun PictureImage(radio: Radio, m: ChatMessage, p: ChatPicture, side: Int, fill: Boolean = true, modifier: Modifier = Modifier, full: Boolean = false) {
-    // one of his own: the phone's picture of it; otherwise fetched from his computer. Full screen, his computer's
-    // copy is fetched too, and the sharper of the two shown
-    LaunchedEffect(p.id) { if (p.onPhone == null || full) radio.loadPicture(m, p) }
-    val here = p.onPhone
+    // one of his own: the phone's picture of it while kept; otherwise fetched from his computer. Full screen,
+    // his computer's copy is fetched too, and the sharper of the two shown
+    val here = p.onPhone?.takeIf { File(it).isFile }
     val fetched = radio.pictureFiles[p.id]
-    val loaded by produceState<Pair<android.graphics.drawable.AnimatedImageDrawable?, Bitmap?>>(null to null, here, fetched, side) {
-        value = withContext(Dispatchers.IO) {
-            val path = if (full) PictureLoader.sharper(here, fetched) else here ?: fetched
+    LaunchedEffect(p.id, here == null) { if (here == null || full) radio.loadPicture(m, p) }
+    var loaded by remember(p.id) { mutableStateOf<Pair<android.graphics.drawable.AnimatedImageDrawable?, Bitmap?>>(null to null) }
+    LaunchedEffect(p.id, here, fetched, side) {
+        val result = withContext(Dispatchers.IO) {
+            val local = here?.takeIf { File(it).isFile }
+            val path = if (full) PictureLoader.sharper(local, fetched) else local ?: fetched
             if (path == null) null to null
             else PictureLoader.animated(path, side)?.let { it to null } ?: (null to PictureLoader.image(path, side))
         }
+        if (result.first != null || result.second != null) loaded = result
+        else if (fetched == null) radio.loadPicture(m, p)
     }
     DisposableEffect(loaded.first) {
         val anim = loaded.first
@@ -244,7 +248,7 @@ fun PictureImage(radio: Radio, m: ChatMessage, p: ChatPicture, side: Int, fill: 
 
 /// The sharpest file of this picture on the phone: the photo he sent from here, or the copy fetched from his
 /// computer. Reads the files' headers: for a tap, not for drawing.
-fun pictureFile(radio: Radio, p: ChatPicture): String? = PictureLoader.sharper(p.onPhone, radio.pictureFiles[p.id])
+fun pictureFile(radio: Radio, p: ChatPicture): String? = PictureLoader.sharper(p.onPhone?.takeIf { File(it).isFile }, radio.pictureFiles[p.id])
 
 /// Something to do once the microphone is allowed: at once when it is, or once he allows it.
 @Composable

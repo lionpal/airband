@@ -126,6 +126,8 @@ data class TrayItem(
     val kept: Pair<Double, Double>? = null,
     /// A photo: the file made ready to send, to see full screen and draw on. Nothing until it is made.
     val made: String? = null,
+    /// The preview image kept for the chat and Take back (photo or video first frame). Nothing for plain files.
+    val still: String? = null,
 )
 
 /// Making what he picked ready to send, off the main thread: photos and files one at a time, videos one at a time
@@ -174,11 +176,8 @@ object Attaching {
         return item
     }
 
-    private fun item(radio: Radio, key: String) = radio.tray.firstOrNull { it.key == key }
-    private fun change(radio: Radio, key: String, edit: (TrayItem) -> TrayItem) {
-        val i = radio.tray.indexOfFirst { it.key == key }
-        if (i >= 0) radio.tray[i] = edit(radio.tray[i])
-    }
+    private fun item(radio: Radio, key: String) = radio.trayOrSent(key)
+    private fun change(radio: Radio, key: String, edit: (TrayItem) -> TrayItem) = radio.changeTrayOrSent(key, edit)
 
     /// He picked these, from his photos (`photos`) or as files: each in the tray at once, then made ready. A photo
     /// or a video goes as one; anything else, or one from Files the phone could not make ready, as it is.
@@ -263,7 +262,16 @@ object Attaching {
                 radio.refresh()
                 return@post
             }
-            change(radio, key) { it.copy(thumb = made.thumb ?: it.thumb, made = if (it.video || made.asFile) null else made.file?.path, photo = !made.asFile && it.photo, video = !made.asFile && it.video, name = if (made.asFile) made.name else it.name) }
+            change(radio, key) {
+                it.copy(
+                    thumb = made.thumb ?: it.thumb,
+                    made = if (it.video || made.asFile) null else made.file?.path,
+                    still = if (made.asFile) null else made.look?.still ?: it.still,
+                    photo = !made.asFile && it.photo,
+                    video = !made.asFile && it.video,
+                    name = if (made.asFile) made.name else it.name,
+                )
+            }
             val file = made.file ?: return@post
             if (id == null) return@post
             worker.execute {

@@ -1,7 +1,6 @@
 package dev.airband.app
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -81,6 +80,14 @@ class Radio private constructor(context: Context) : DeskHost {
     val tray = androidx.compose.runtime.mutableStateListOf<TrayItem>()
     /// The tray's files that went with a message, until the desk lets go of them.
     private val sentFiles = mutableListOf<TrayItem>()
+    private val attachCache = AttachCache(File(context.cacheDir, "attach"))
+    fun trayOrSent(key: String): TrayItem? = tray.firstOrNull { it.key == key } ?: sentFiles.firstOrNull { it.key == key }
+    fun changeTrayOrSent(key: String, edit: (TrayItem) -> TrayItem) {
+        val i = tray.indexOfFirst { it.key == key }
+        if (i >= 0) { tray[i] = edit(tray[i]); return }
+        val j = sentFiles.indexOfFirst { it.key == key }
+        if (j >= 0) sentFiles[j] = edit(sentFiles[j])
+    }
     fun trayChange(id: String, edit: (TrayItem) -> TrayItem) { tray.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { tray[it] = edit(tray[it]) } }
     /// A computer is paired: the app asks to show notifications from then on (MainActivity).
     @Volatile var paired = false
@@ -89,6 +96,8 @@ class Radio private constructor(context: Context) : DeskHost {
     fun post(block: () -> Unit) { main.post(block) }
 
     init {
+        val staleAttach = attachCache.staleOnStartup()
+        if (staleAttach.isNotEmpty()) background { staleAttach.forEach { it.deleteRecursively() } }
         val dir = File(context.filesDir, "radio").apply { mkdirs() }
         // the newest catalogue of services and models this phone has kept, before anything is listed from it
         loadCatalog(dir.path)
@@ -142,10 +151,11 @@ class Radio private constructor(context: Context) : DeskHost {
         if (behindNow != behind) behind = behindNow
     }
 
-    /// What went with a message is that message's, as the desk says: it leaves the tray at once. Its files stay on
-    /// the phone while the desk still holds it for that message, and are deleted after.
+    /// What went with a message is that message's, as the desk says: it leaves the tray at once. Upload files are
+    /// deleted once the desk stops holding them (`v.held`), while the `.still.jpg` preview stays until the message
+    /// can no longer be taken back.
     private fun letGoOfSent(v: DeskView) {
-        if (tray.isEmpty() && sentFiles.isEmpty() && v.uploads.isEmpty()) return
+        if (tray.isEmpty() && sentFiles.isEmpty() && v.uploads.isEmpty() && !attachCache.hasKeptStills()) return
         // one the desk never took stays in the tray, saying why
         val sent = tray.filter { item -> item.id != null && v.uploads.none { it.id == item.id } }
         if (sent.isNotEmpty()) { tray.removeAll(sent); sentFiles += sent }
@@ -155,8 +165,9 @@ class Radio private constructor(context: Context) : DeskHost {
             var nextNum = (tray.maxOfOrNull { it.number } ?: 0) + 1
             for (u in restored) {
                 val look = u.look
-                val thumb = look?.still?.let { path -> runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
+                val thumb = look?.still?.let { path -> runCatching { PictureLoader.image(path, 192)?.asImageBitmap() }.getOrNull() }
                 tray += TrayItem(
+                    key = attachCache.keyFromStill(look?.still) ?: java.util.UUID.randomUUID().toString(),
                     id = u.id,
                     name = u.name.ifEmpty { "File" },
                     bytes = u.total.toLong(),
@@ -165,13 +176,36 @@ class Radio private constructor(context: Context) : DeskHost {
                     thumb = thumb,
                     number = nextNum++,
                     made = if (look != null && !look.video) look.still else null,
+                    still = look?.still,
                 )
             }
         }
+        val toDelete = mutableListOf<File>()
         val done = sentFiles.filter { it.id !in v.held }
-        if (done.isEmpty()) return
-        sentFiles -= done.toSet()
-        background { done.forEach { File(AirbandApp.instance.cacheDir, "attach/${it.key}").deleteRecursively() } }
+        if (done.isNotEmpty()) {
+            sentFiles -= done.toSet()
+            for (item in done) {
+                toDelete += attachCache.releaseUploaded(item.key, item.id ?: "", item.still)
+            }
+        }
+        if (attachCache.hasKeptStills()) {
+            val snapshot = AttachCache.CleanupSnapshot(
+                trayIds = tray.mapNotNull { it.id }.toSet(),
+                trayStills = tray.mapNotNull { it.still }.toSet(),
+                uploadIds = v.uploads.map { it.id }.toSet(),
+                uploadStills = v.uploads.mapNotNull { it.look?.still }.toSet(),
+                heldIds = v.held.toSet(),
+                sendingStills = v.sending.flatMap { o -> o.pictures.mapNotNull { it.onPhone } }.toSet(),
+                visibleMessages = (v.feed + v.behind).mapNotNull { m ->
+                    val stills = m.pictures.mapNotNull { it.onPhone }
+                    if (stills.isEmpty()) null else AttachCache.VisibleMessage(stills, m.queued, m.sending)
+                },
+                allAgentsView = v.focus.room == null && v.focus.agent == null,
+            )
+            toDelete += attachCache.sweep(snapshot)
+        }
+        if (toDelete.isEmpty()) return
+        background { toDelete.forEach { it.deleteRecursively() } }
     }
 
     /// Picture id to the file the core fetched it into (Media.kt).
@@ -279,7 +313,11 @@ class Radio private constructor(context: Context) : DeskHost {
         else if (m.text.isNotBlank()) returnedWords = listOf(returnedWords, m.text).filter { it.isNotBlank() }.joinToString(" ")
     }
     fun sendAgain(o: uniffi.airband_radio.DeskOutgoing) { desk.sendAgain(o.id); refresh() }
-    fun discardUnsent(o: uniffi.airband_radio.DeskOutgoing): String? = desk.discardUnsent(o.id).also { refresh() }
+    fun discardUnsent(o: uniffi.airband_radio.DeskOutgoing): String? {
+        val toDelete = attachCache.discardStills(o.pictures.mapNotNull { it.onPhone })
+        if (toDelete.isNotEmpty()) background { toDelete.forEach { it.deleteRecursively() } }
+        return desk.discardUnsent(o.id).also { refresh() }
+    }
     /// Fetch what the agent actually wrote; the core keeps it (`view.whole`).
     fun loadFull(m: ChatMessage) {
         if (!m.long && m.marks.none { it is uniffi.airband_radio.LineMark.Unjudged }) return
