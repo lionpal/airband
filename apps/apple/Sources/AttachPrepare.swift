@@ -246,7 +246,7 @@ extension RadioModel {
     /// the phone while the desk still holds it for that message (being made ready, on its way, or failed), and
     /// are let go of after, with the video it was trimmed from and the copy of a file from Files.
     func letGoOfSent() {
-        guard !tray.isEmpty || !sentFiles.isEmpty else { return }
+        guard !tray.isEmpty || !sentFiles.isEmpty || !view.uploads.isEmpty else { return }
         // Only one the screens have shown the desk holding can have gone with a message. What the screens show
         // is worked out a moment behind what he does: one attached just now is not in it yet, and taken for
         // sent it left the tray while it was still attached, and went with his next message unseen.
@@ -258,6 +258,25 @@ extension RadioModel {
             // moving down with it are one movement
             withAnimation(.snappy(duration: 0.3)) { tray.removeAll { item in sent.contains { $0.id == item.id } } }
             sentFiles.append(contentsOf: sent)
+        }
+        // Attachments restored into the tray by the core (for example after Take back).
+        let restored = view.uploads.filter { u in u.state == .ready && !tray.contains { $0.attachment == u.id } }
+        if !restored.isEmpty {
+            var added: [TrayItem] = []
+            var number = nextNumber
+            for u in restored {
+                var item = TrayItem(video: u.look?.video ?? false, number: number)
+                item.attachment = u.id
+                if let look = u.look {
+                    item.thumb = PictureLoader.image(look.still, side: 192)
+                    item.photo = look.video ? nil : URL(fileURLWithPath: look.still)
+                } else {
+                    item.file = Picked(name: u.name.isEmpty ? "File" : u.name, bytes: u.total)
+                }
+                added.append(item)
+                number += 1
+            }
+            withAnimation(.snappy(duration: 0.3)) { tray.append(contentsOf: added) }
         }
         let done = sentFiles.filter { item in !view.held.contains(item.attachment ?? "") }
         guard !done.isEmpty else { return }

@@ -1720,4 +1720,60 @@ mod tests {
         assert_eq!(spoken_consent("yes, but skip the migration"), None);
         assert_eq!(spoken_consent("whatever you think"), None);
     }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn replying_to_a_peer_or_workers_message_includes_it_as_context_for_the_recipient() {
+        let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+        let app = crate::tower::http::tests::app_on("peer-context", serde_json::json!({}), Arc::new(crate::tower::edges::procs::FakeProcs::ending_after(Some(0))), Some(ways.clone()));
+        {
+            let mut inner = app.change();
+            for id in ["wq", "lead", "worker"] {
+                let a = airband_core::agent::Agent { cwd: Some("/x/arcady".into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(id, "test") };
+                inner.check_in(&a).unwrap();
+            }
+            inner.log.push(Entry {
+                id: "peer-1".into(),
+                from: "pc-bb · arcady midsummer → pc-bb · arcady world quality".into(),
+                agent: None,
+                short: Some("Scene 88 stills are done.".into()),
+                full: "Scene 88 stills are done.".into(),
+                peer: Some(airband_core::radio::PeerLine { thread: "th-1".into(), agent: Some("wq".into()), own_answer: false, wrote: false, writer: None, reader: None }),
+                ..Entry::default()
+            });
+            inner.log.push(Entry {
+                id: "worker-1".into(),
+                from: "arcady midsummer".into(),
+                agent: Some("worker".into()),
+                short: Some("Build failed on shader.".into()),
+                full: "Build failed on shader.".into(),
+                ..Entry::default()
+            });
+        }
+
+        let peer_reply = airband_core::radio::Utterance {
+            id: "u-peer".into(),
+            text: "Did they remove lighting?".into(),
+            to: vec!["wq".into()],
+            re: Some("peer-1".into()),
+            ..Default::default()
+        };
+        on_utterance(&app, "radio", &peer_reply.text, &peer_reply).await;
+        let delivered = ways.0.lock().unwrap().clone();
+        assert_eq!(delivered.len(), 1);
+        assert!(delivered[0].1.contains("Regarding the message (pc-bb · arcady midsummer → pc-bb · arcady world quality, as the user was shown it): \"Scene 88 stills are done.\""), "{}", delivered[0].1);
+        assert!(delivered[0].1.contains("Did they remove lighting?"), "{}", delivered[0].1);
+
+        let lead_reply = airband_core::radio::Utterance {
+            id: "u-lead".into(),
+            text: "Have them retry.".into(),
+            to: vec!["lead".into()],
+            re: Some("worker-1".into()),
+            ..Default::default()
+        };
+        on_utterance(&app, "radio", &lead_reply.text, &lead_reply).await;
+        let delivered = ways.0.lock().unwrap().clone();
+        assert_eq!(delivered.len(), 2);
+        assert!(delivered[1].1.contains("Regarding the message from arcady midsummer (as the user was shown it): \"Build failed on shader.\""), "{}", delivered[1].1);
+        assert!(delivered[1].1.contains("Have them retry."), "{}", delivered[1].1);
+    }
 }

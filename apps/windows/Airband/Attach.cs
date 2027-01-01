@@ -276,6 +276,23 @@ sealed class Tray(Radio radio)
                 changed = true;
             }
         }
+        // Attachments restored into the tray by the core (for example after Take back).
+        foreach (var u in view.Uploads)
+        {
+            if (u.State != UploadState.Ready || Items.Any(i => i.Attachment == u.Id)) continue;
+            var look = u.Look;
+            Items.Add(new TrayItem
+            {
+                Number = NextNumber,
+                Attachment = u.Id,
+                Seen = true,
+                Video = look?.Video == true,
+                Thumb = look?.Still,
+                Made = look != null && !look.Video ? look.Still : null,
+                File = look == null ? (string.IsNullOrEmpty(u.Name) ? "File" : u.Name, u.Total) : null,
+            });
+            changed = true;
+        }
         foreach (var item in sent.Where(i => !view.Held.Contains(i.Attachment ?? "")).ToList())
         {
             sent.Remove(item);

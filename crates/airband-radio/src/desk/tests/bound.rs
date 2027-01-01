@@ -29,7 +29,7 @@ fn on_its_way(desk: &Desk, id: &str) {
     let mut state = desk.shared.state.lock().unwrap();
     let station = state.computers[0].id();
     let look = DeskLook { still: format!("/phone/{id}.jpg"), width: 1170, height: 2532, seconds: None, video: false };
-    state.uploads_mut().push(Upload { shown: DeskUpload { id: id.into(), name: "photo-1.jpg".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, message: None, dropped: Arc::default(), file_path: String::new(), name: "photo-1.jpg".into(), look: Some(look) });
+    state.uploads_mut().push(Upload { shown: DeskUpload { id: id.into(), name: "photo-1.jpg".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None, look: Some(look.clone()) }, station, message: None, dropped: Arc::default(), file_path: String::new(), name: "photo-1.jpg".into(), look: Some(look) });
 }
 /// The file gets there: whatever waited for it goes.
 fn arrives(desk: &Desk, id: &str) {

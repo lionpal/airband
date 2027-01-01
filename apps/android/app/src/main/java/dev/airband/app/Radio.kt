@@ -1,12 +1,14 @@
 package dev.airband.app
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import java.util.concurrent.Executors
 import uniffi.airband_radio.ChatMessage
@@ -143,10 +145,29 @@ class Radio private constructor(context: Context) : DeskHost {
     /// What went with a message is that message's, as the desk says: it leaves the tray at once. Its files stay on
     /// the phone while the desk still holds it for that message, and are deleted after.
     private fun letGoOfSent(v: DeskView) {
-        if (tray.isEmpty() && sentFiles.isEmpty()) return
+        if (tray.isEmpty() && sentFiles.isEmpty() && v.uploads.isEmpty()) return
         // one the desk never took stays in the tray, saying why
         val sent = tray.filter { item -> item.id != null && v.uploads.none { it.id == item.id } }
         if (sent.isNotEmpty()) { tray.removeAll(sent); sentFiles += sent }
+        // Attachments restored into the tray by the core (for example after Take back).
+        val restored = v.uploads.filter { u -> u.state == uniffi.airband_radio.UploadState.READY && tray.none { it.id == u.id } }
+        if (restored.isNotEmpty()) {
+            var nextNum = (tray.maxOfOrNull { it.number } ?: 0) + 1
+            for (u in restored) {
+                val look = u.look
+                val thumb = look?.still?.let { path -> runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
+                tray += TrayItem(
+                    id = u.id,
+                    name = u.name.ifEmpty { "File" },
+                    bytes = u.total.toLong(),
+                    photo = look != null,
+                    video = look?.video == true,
+                    thumb = thumb,
+                    number = nextNum++,
+                    made = if (look != null && !look.video) look.still else null,
+                )
+            }
+        }
         val done = sentFiles.filter { it.id !in v.held }
         if (done.isEmpty()) return
         sentFiles -= done.toSet()
@@ -272,6 +293,7 @@ class Radio private constructor(context: Context) : DeskHost {
         view?.rooms?.forEach { room -> room.members.firstOrNull { it.id == id }?.let { return it to room } }
         return null
     }
+    fun hasAgent(id: String): Boolean = member(id) != null || view?.workers?.any { it.id == id } == true
 
     fun discardTake(id: String) { desk.discardTake(id); refresh() }
     fun takeAgain(id: String) { desk.takeAgain(id); refresh() }

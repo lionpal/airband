@@ -167,7 +167,7 @@ impl Desk {
         let to = {
             let state = self.shared.state.lock().unwrap();
             match &re {
-                Some(m) => state.message(m).and_then(|(_, m)| m.agent.clone()).or(agent.clone()),
+                Some(m) => state.message(m).and_then(|(_, m)| state.picked_target(m)).or(agent.clone()),
                 None => state.picked_agent().or(agent.clone()),
             }
         };
@@ -321,7 +321,8 @@ impl Desk {
     }
 
     /// Take back something he said that is still waiting its turn. Blocks: call it off the main thread.
-    /// Words sent to several computers at once are taken back from each.
+    /// Words sent to several computers at once are taken back from each. Any attachments that went with it are
+    /// restored to the tray as ready on their computer, so he can resend without uploading them again.
     pub fn unsend(&self, message_id: String) -> Result<(), RadioError> {
         let radios: Vec<Arc<Radio>> = self.shared.state.lock().unwrap().computers.iter().filter(|s| s.messages.iter().any(|m| m.id == message_id)).map(|s| s.radio.clone()).collect();
         if radios.is_empty() {
@@ -329,7 +330,15 @@ impl Desk {
         }
         // each is asked, whatever the others answer
         let answers: Vec<Result<(), RadioError>> = radios.iter().map(|radio| radio.unsend(message_id.clone())).collect();
-        answers.into_iter().collect()
+        let outcome: Result<(), RadioError> = answers.into_iter().collect();
+        if outcome.is_ok() {
+            {
+                let mut state = self.shared.state.lock().unwrap();
+                restore_from_unsend(&mut state, &message_id);
+            }
+            self.shared.host.changed();
+        }
+        outcome
     }
 }
 
@@ -417,18 +426,22 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         // as it was then
         let room = room.map(|r| state.room_now(&r).unwrap_or(r));
         let re = re.filter(|_| !tagged);
-        // a message he picked that an agent on one computer wrote to an agent on another: his answer is for its
-        // writer, addressed to it by id on the computer that has it. Either computer's copy of the line may be the
-        // one he picked, and only the writer's computer can place words for it
-        let writer = re.as_ref().and_then(|id| state.merged().iter().find(|m| m.id == *id).and_then(|m| m.peer.as_ref().and_then(|p| p.writer.clone().or_else(|| m.writer.agent.clone())))).filter(|w| state.with_agent(w).is_some());
-        let (re, agent) = match writer {
-            Some(writer) => (None, Some(writer)),
-            None => (re, agent),
+        // A message he picked (including a peer message or a managed worker's message): resolve the recipient with
+        // `picked_target` so it matches the composer pill. Keep `re` when the target lives on the same computer as
+        // the picked message so the tower can attach that message as context; drop `re` when crossing computers.
+        let picked_msg = re.as_ref().and_then(|id| state.merged().iter().find(|m| m.id == *id).cloned());
+        let picked = picked_msg.as_ref().and_then(|m| state.picked_target(m)).filter(|a| !a.is_empty() && state.with_agent(a).is_some());
+        let (re, agent) = match (&picked_msg, &picked) {
+            (Some(m), Some(target)) if m.peer.is_some() || m.agent.as_deref() != Some(target.as_str()) => {
+                // Keep `re` when addressing someone other than the message's writer on the same computer so the
+                // tower attaches the peer/worker line as context; the writer itself needs no re-quote.
+                let writer = m.peer.as_ref().and_then(|p| p.writer.as_deref().or(m.writer.agent.as_deref())).or(m.agent.as_deref());
+                let keep_re = writer != Some(target.as_str())
+                    && state.with_agent(target).is_some_and(|c| c.messages.iter().any(|x| x.id == m.id));
+                (keep_re.then(|| m.id.clone()), Some(target.clone()))
+            }
+            _ => (re, agent),
         };
-        // a message he picked that an agent wrote: his words are for that agent, by id, on the computer that has
-        // it, with the message they answer. Nothing is read to find who they are for, whichever computer's copy of
-        // the line he picked
-        let picked = re.as_ref().and_then(|id| state.merged().iter().find(|m| m.id == *id).and_then(|m| m.agent.clone())).filter(|a| !a.is_empty() && state.with_agent(a).is_some());
         // a tag that names agents on several computers (`@all`, a team on two of them) goes to each of them
         if tagging.len() > 1 {
             drop(state);

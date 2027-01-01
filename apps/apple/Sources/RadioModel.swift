@@ -528,6 +528,14 @@ import AppKit
         }
         return nil
     }
+    /// Whether `id` is a live agent (direct report or managed worker) whose own chat can be opened.
+    func hasAgent(_ id: String) -> Bool {
+        member(id) != nil || view.workers.contains { $0.id == id }
+    }
+    /// Whether `id` (direct report or managed worker) can be stopped / sent a queued message now.
+    func canStop(_ id: String) -> Bool {
+        member(id)?.agent.canStop == true || view.workers.first(where: { $0.id == id })?.canStop == true
+    }
     /// An agent's picture in memory, by the agent's id: its name there and the picture's version. Nothing for one
     /// with no picture: its badge stands for it.
     func picture(of id: String) -> (name: String, version: String?)? {

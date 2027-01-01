@@ -352,7 +352,7 @@ impl Attachments {
                 // any other kind: the agent opens it by its path, and his line shows it by name and size
                 What::Other => {
                     lines.push(format!("- {} (a file, {size})", a.path.display()));
-                    files.push(a.sent());
+                    files.push(airband_core::radio::SentFile { id: Some(id.clone()), ..a.sent() });
                 }
             }
             // With no preview the file record identifies the original instead.
@@ -476,7 +476,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), bytes, "kept whole under its safe name");
         assert_eq!(described.told, format!("\n\nThe user attached a file, saved on this computer:\n- {} (a file, 1 KB)", path.display()));
         assert!(described.pictures.is_empty(), "a file with no picture shows none");
-        assert_eq!(described.files, [airband_core::radio::SentFile { name: "Q3-report--final-.pdf".into(), bytes: bytes.len() as u64, id: None }]);
+        assert_eq!(described.files, [airband_core::radio::SentFile { name: "Q3-report--final-.pdf".into(), bytes: bytes.len() as u64, id: Some(id.clone()) }]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

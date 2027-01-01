@@ -109,6 +109,7 @@ static class MessageCard
         button.Click += (_, _) =>
         {
             if (who.Agent is { } agent && radio.Member(agent) is { } known) { radio.Look(known.team.Id, agent); GridShown.On = false; }
+            else if (who.Agent is { } worker && radio.View?.Workers.Any(w => w.Id == worker) == true) { radio.Look(null, worker); GridShown.On = false; }
             else radio.OpenThread(between.Thread);
         };
         return button;

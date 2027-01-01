@@ -439,6 +439,8 @@ pub struct DeskReport {
     pub under: Option<String>,
     /// How far under that row: 1 for a worker of it, 2 for a worker of a worker.
     pub depth: u32,
+    /// He can stop what it is doing now, as its computer says ([`crate::ChatAgent::stops`]).
+    pub can_stop: bool,
     /// Its card, as a listed agent's: its picture, computer, what it is working on and what it did lately.
     pub agent_card: super::agent_card::DeskAgentCard,
 }
@@ -626,6 +628,9 @@ pub struct DeskUpload {
     /// How much of it has reached his computer, from 0 to 1, for the ring over it. Nothing while its size is
     /// not known.
     pub part: Option<f64>,
+    /// How it looks on the phone (still picture, dimensions, video flag/duration), when it is a photo or video.
+    /// Lets a host show restored tray items after taking a queued message back.
+    pub look: Option<DeskLook>,
 }
 /// How far a file he attached has got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

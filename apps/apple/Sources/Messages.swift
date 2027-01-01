@@ -32,7 +32,7 @@ private struct Speaker: View {
 
     /// One end of a message between agents: its agent's chat, or the conversation when the agent is not known here.
     private func end(_ who: ChatWho) -> some View {
-        Button { if let agent = who.agent, model.member(agent) != nil { model.look(agent: agent) } else { model.openThread(m) } } label: {
+        Button { if let agent = who.agent, model.hasAgent(agent) { model.look(agent: agent) } else { model.openThread(m) } } label: {
             LineHead.Who(who: who, size: 13, weight: .semibold, colour: Palette.quiet, badge: 20)
         }
         .buttonStyle(.plain).accessibilityLabel("\(LineHead.spoken(who, model)). Show only this agent.")
@@ -427,7 +427,7 @@ private struct QueuedMessage: View {
                 Text("taking back").foregroundStyle(Palette.quiet).frame(minHeight: 36)
             case nil:
                 Text("waiting its turn").foregroundStyle(Palette.quiet)
-                if m.toAgents.count == 1, model.member(m.toAgents[0])?.agent.canStop == true {
+                if m.toAgents.count == 1, model.canStop(m.toAgents[0]) {
                     Button { model.actOnQueue(m, .sendNow) } label: {
                         Text("\u{b7} send now").foregroundStyle(Palette.soft)
                             .padding(.horizontal, 4).frame(minHeight: 36).contentShape(Rectangle())

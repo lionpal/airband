@@ -586,7 +586,7 @@ impl Desk {
             // asked only once every computer can be named to him: each is, from its pairing link on
             choose_main: state.computers.len() > 1 && state.main().is_none() && state.computers.iter().all(|s| !state.computer_name(&s.id()).trim().is_empty()),
             // the tray: only what is attached and not yet sent. What went with a message is that message's
-            uploads: state.uploads.iter().filter(|u| u.message.is_none()).map(|u| DeskUpload { part: (u.shown.total > 0).then(|| (u.shown.sent as f64 / u.shown.total as f64).min(1.0)), ..u.shown.clone() }).collect(),
+            uploads: state.uploads.iter().filter(|u| u.message.is_none()).map(|u| DeskUpload { part: (u.shown.total > 0).then(|| (u.shown.sent as f64 / u.shown.total as f64).min(1.0)), look: u.look.clone(), ..u.shown.clone() }).collect(),
             held: state.uploads.iter().filter(|u| u.message.is_some()).map(|u| u.shown.id.clone()).collect(),
             intents: self.intents_view(&state),
             commands: super::slash::view(&state),
@@ -1204,7 +1204,7 @@ pub(super) fn reports(listed: &[&ChatAgent], workers: &[&ChatAgent], leads: &Has
             if !placed.insert(w.id.clone()) {
                 continue;
             }
-            out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: w.reports_to.clone().unwrap_or_default(), under: under.map(Into::into), depth, agent_card: DeskAgentCard::default() });
+            out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: w.reports_to.clone().unwrap_or_default(), under: under.map(Into::into), depth, can_stop: w.stops == Some(true), agent_card: DeskAgentCard::default() });
             let theirs = names_of(w);
             if !theirs.is_empty() {
                 put(&theirs, under, depth + 1, workers, names_of, out, placed);
@@ -1227,7 +1227,7 @@ pub(super) fn reports(listed: &[&ChatAgent], workers: &[&ChatAgent], leads: &Has
     }
     // a ring of workers reporting to each other: each at the foot
     for w in workers.iter().filter(|w| !placed.contains(&w.id)) {
-        out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: w.reports_to.clone().unwrap_or_default(), under: None, depth: 1, agent_card: DeskAgentCard::default() });
+        out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: w.reports_to.clone().unwrap_or_default(), under: None, depth: 1, can_stop: w.stops == Some(true), agent_card: DeskAgentCard::default() });
     }
     out
 }

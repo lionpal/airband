@@ -121,19 +121,54 @@ pub(super) struct Reached {
     saying: Vec<(Session, String)>,
 }
 
-/// An answer to a question the agent has since spoken past (or he has since said other things to it) would reach
-/// it with nothing to say what it answers: "Yes", to what? Then the question goes with it, for that agent only.
-/// When the question is the last thing between them, the answer needs no help.
+/// Context prepended when his reply refers to an earlier message (`re`):
+/// - For the same agent that wrote `re`, only once more has been said between them since ("This answers what you
+///   asked earlier...").
+/// - For a peer exchange (`peer.is_some()` or no single author) or a message written by another agent (such as a
+///   managed worker whose reply was routed to its lead or reviewer), always include what the message said so the
+///   recipient knows what he is responding to.
 fn answering(app: &App, re: Option<&str>) -> impl Fn(&str) -> String {
-    let answers: Option<(String, String)> = re.and_then(|id| {
+    enum About {
+        SameAgent { agent: String, line: String, since: bool },
+        Peer { from: String, line: String },
+    }
+    let about: Option<About> = re.and_then(|id| {
         let inner = app.read();
         let at = inner.log.iter().position(|e| e.id == id)?;
         let asked = &inner.log[at];
+        if asked.his {
+            return None;
+        }
+        let line = asked.line();
+        if asked.peer.is_some() || asked.agent.is_none() {
+            return Some(About::Peer { from: asked.from.clone(), line });
+        }
         let agent = asked.agent.clone()?;
         let since = inner.log[at + 1..].iter().any(|e| e.worth_from(&agent) || e.to_agents.contains(&agent));
-        since.then(|| (agent, asked.line()))
+        Some(About::SameAgent { agent, line, since })
     });
-    move |agent: &str| answers.as_ref().filter(|(a, _)| a == agent).map(|(_, q)| format!("This answers what you asked earlier (as the user was shown it): \"{q}\"\n\n")).unwrap_or_default()
+    let from_author = re.and_then(|id| {
+        let inner = app.read();
+        let asked = inner.log.iter().find(|e| e.id == id)?;
+        (!asked.his && asked.agent.is_some()).then(|| asked.from.clone())
+    });
+    move |agent: &str| match &about {
+        Some(About::SameAgent { agent: a, line, since }) if a == agent => {
+            since.then(|| format!("This answers what you asked earlier (as the user was shown it): \"{line}\"\n\n")).unwrap_or_default()
+        }
+        Some(About::SameAgent { line, .. }) => {
+            let who = from_author.as_deref().filter(|s| !s.is_empty()).unwrap_or("another agent");
+            format!("Regarding the message from {who} (as the user was shown it): \"{line}\"\n\n")
+        }
+        Some(About::Peer { from, line }) => {
+            if from.is_empty() {
+                format!("Regarding this message (as the user was shown it): \"{line}\"\n\n")
+            } else {
+                format!("Regarding the message ({from}, as the user was shown it): \"{line}\"\n\n")
+            }
+        }
+        None => String::new(),
+    }
 }
 
 /// What reached its agents is kept in the chat as his, they are no longer waiting on him, and he is told who it

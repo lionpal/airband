@@ -997,7 +997,7 @@ fn files_on_a_computer_he_unpaired_are_not_sent_with_words_to_the_one_now_in_its
     let mini = state.computers[0].id();
     let macbook_link = state.computers[1].origin.link().unwrap().to_string();
     let desk = desk_of(state);
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.png".into(), sent: 1, total: 1, state: UploadState::Ready, why: None, part: None }, station: mini, message: None, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None });
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.png".into(), sent: 1, total: 1, state: UploadState::Ready, why: None, part: None, look: None }, station: mini, message: None, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None });
     // he unpairs the first computer: the second is now the only one
     desk.set_links(vec![macbook_link]);
     desk.send("hi".into(), None, None, None);
@@ -1070,7 +1070,7 @@ fn a_question_whose_answer_waits_behind_earlier_words_still_waits_on_him() {
     let mut state = two();
     // a file still on its way, and words already waiting for it: what he answers now waits behind them
     let station = state.computers[0].id();
-    state.uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state: UploadState::Sending, why: None, part: None }, station: station.clone(), message: Some("w1".into()), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None });
+    state.uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state: UploadState::Sending, why: None, part: None, look: None }, station: station.clone(), message: Some("w1".into()), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None });
     state.after_files = vec![AfterFiles { id: "w1".into(), station: station.clone(), out: Outgoing { id: "w1".into(), ..Outgoing::of("look".into()) }, said: None }];
     let desk = desk_of(state);
     assert_eq!(desk.send("yes".into(), Some("q1".into()), None, None), None);
@@ -1371,7 +1371,7 @@ mod unreachable;
 mod voice_host;
 
 fn upload_on(computer: &StationId, id: &str, state: UploadState) -> Upload {
-    Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None, part: None }, station: computer.clone(), message: None, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None }
+    Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None, part: None, look: None }, station: computer.clone(), message: None, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None }
 }
 
 #[test]
@@ -3366,4 +3366,138 @@ fn removing_every_archived_agent_asks_its_computer_and_leaves_the_rest() {
     sent.iter_mut().for_each(|s| s.sort());
     assert_eq!(sent, [vec!["old".to_string(), "older".to_string()]], "only the archived ones, in one ask");
     assert!(left.contains(&"kept".to_string()) && left.contains(&"quiet".to_string()) && !left.iter().any(|a| a.starts_with("old")), "{left:?}");
+}
+
+/// Picking a peer message from a managed worker inside a direct-report agent's chat replies to that direct-report
+/// agent (with the peer message's id in `re` so the tower injects context), instead of hijacking to the worker.
+/// Outside the worker's own chat, picking a managed worker's message routes to its top-level lead; opening the
+/// worker's own chat explicitly still lets him address it directly and shows `can_stop` on its report row.
+#[test]
+fn picking_a_managed_workers_peer_message_stays_with_the_direct_report_or_lead() {
+    let mut computer = station("mini", 1, &[("arcady world quality", "arcady"), ("arcady production lead", "arcady"), ("arcady midsummer", "arcady")], Vec::new());
+    computer.agents[0].id = "wq".into();
+    computer.agents[1].id = "lead".into();
+    computer.agents[1].defined_as = Some("arcady production lead".into());
+    computer.agents[2].id = "midsummer".into();
+    computer.agents[2].reports_to = Some("arcady production lead".into());
+    computer.agents[2].stops = Some(true);
+    let peer_line = ChatMessage {
+        from: "pc-bb · arcady midsummer → pc-bb · arcady world quality".into(),
+        text: "Scene 88 stills are done.".into(),
+        agent: None,
+        writer: ChatWho { agent: Some("midsummer".into()), name: "arcady midsummer".into(), team: Some("arcady".into()), badge: "MS".into(), colour: None, computer: None },
+        reader: Some(ChatWho { agent: Some("wq".into()), name: "arcady world quality".into(), team: Some("arcady".into()), badge: "WQ".into(), colour: None, computer: None }),
+        peer: Some(ChatPeer { thread: "th-1".into(), agents: vec!["wq".into()], writer: Some("midsummer".into()) }),
+        ..msg("peer-1", 10, "arcady midsummer", "arcady", false)
+    };
+    let worker_line = ChatMessage { agent: Some("midsummer".into()), text: "Stills built.".into(), ..msg("w-line", 11, "arcady midsummer", "arcady", false) };
+    computer.messages = vec![peer_line, worker_line];
+    let radio = computer.radio.clone();
+    let desk = desk_of(State { computers: vec![computer], ..State::default() });
+
+    // Inside World Quality's chat: picking Midsummer -> World Quality keeps World Quality as recipient + keeps `re`.
+    desk.look(None, Some("wq".into()));
+    desk.pick(Some("peer-1".into()));
+    let view = desk.view();
+    assert_eq!(view.composer.agent.as_deref(), Some("wq"));
+    assert_eq!(view.composer.to.as_deref(), Some("arcady world quality"));
+    assert!(view.workers.iter().any(|w| w.id == "midsummer" && w.can_stop), "worker can_stop exposed for Send now");
+    assert_eq!(desk.send("did they remove lighting?".into(), None, None, Some("wq".into())), None);
+    let sent = radio.unsent().pop().unwrap();
+    assert_eq!(sent.to, vec!["wq".to_string()]);
+    assert_eq!(sent.re.as_deref(), Some("peer-1"), "same-computer peer id kept so tower injects context");
+
+    // In All chat: picking a managed worker's own line routes to its top-level lead with `re`.
+    desk.look(None, None);
+    desk.pick(Some("w-line".into()));
+    let view = desk.view();
+    assert_eq!(view.composer.agent.as_deref(), Some("lead"));
+    assert_eq!(view.composer.to.as_deref(), Some("arcady production lead"));
+    assert_eq!(desk.send("have them fix lighting".into(), None, None, None), None);
+    let sent = radio.unsent().pop().unwrap();
+    assert_eq!(sent.to, vec!["lead".to_string()]);
+    assert_eq!(sent.re.as_deref(), Some("w-line"));
+
+    // Explicitly opening the worker's own chat still addresses the worker directly.
+    desk.look(None, Some("midsummer".into()));
+    desk.pick(Some("w-line".into()));
+    let view = desk.view();
+    assert_eq!(view.composer.agent.as_deref(), Some("midsummer"));
+    assert_eq!(view.composer.to.as_deref(), Some("arcady midsummer"));
+}
+
+/// Taking back a queued message restores its already-uploaded photo/video/file attachments straight back into the
+/// tray as Ready on that computer (with their `look` intact), so resending reuses them without re-uploading.
+#[test]
+fn taking_back_a_queued_message_restores_its_attachments_to_the_tray_without_reuploading() {
+    use airband_core::radio::{Feed, wire::{Done, at}};
+    let tower = Arc::new(fake::FakeTower::default());
+    let roster: Vec<airband_core::radio::RosterEntry> = serde_json::from_value(serde_json::json!([
+        { "id": "a1", "callsign": { "project": "shop", "number": "1", "named": false }, "team": "t1", "harness": "claude-code", "waiting": false, "state": "working", "reach": { "kind": "reaches" } }
+    ])).unwrap();
+    tower.answers::<at::Feed>(&Feed { station: "mini".into(), roster, ..Feed::default() });
+    tower.answers::<at::Seen>(&Done {}).answers::<at::Heard>(&Done {}).answers::<at::Unsend>(&Done {});
+    let real = tower.clone();
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), move |_| real.clone());
+    desk.set_links(vec!["airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t&name=mini".into()]);
+    for _ in 0..300 {
+        if !desk.shared.state.lock().unwrap().everyone().is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let (station, radio) = {
+        let state = desk.shared.state.lock().unwrap();
+        (state.computers[0].id(), state.computers[0].radio.clone())
+    };
+    let photo_look = DeskLook { still: "/tmp/thumb.jpg".into(), width: 800, height: 600, seconds: None, video: false };
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.uploads.push(Upload {
+            shown: DeskUpload { id: "att-photo".into(), name: "photo-1.jpg".into(), sent: 1200, total: 1200, state: UploadState::Ready, why: None, part: Some(1.0), look: Some(photo_look.clone()) },
+            station: station.clone(),
+            message: None,
+            dropped: Arc::default(),
+            file_path: String::new(),
+            name: "photo-1.jpg".into(),
+            look: Some(photo_look.clone()),
+        });
+        state.uploads.push(Upload {
+            shown: DeskUpload { id: "att-pdf".into(), name: "spec.pdf".into(), sent: 4200, total: 4200, state: UploadState::Ready, why: None, part: Some(1.0), look: None },
+            station: station.clone(),
+            message: None,
+            dropped: Arc::default(),
+            file_path: String::new(),
+            name: "spec.pdf".into(),
+            look: None,
+        });
+    }
+    assert_eq!(desk.send("check these".into(), None, None, Some("a1".into())), None);
+    let sent_id = {
+        let out = radio.unsent().pop().expect("queued outgoing");
+        assert_eq!(out.attachments, vec!["att-photo".to_string(), "att-pdf".to_string()]);
+        out.id
+    };
+    // Simulate the tower feed having recorded this queued message, then user taps Take back.
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        assert!(state.uploads.is_empty(), "tray emptied on send");
+        state.computers[0].messages.push(ChatMessage { his: true, queued: true, text: "check these".into(), to_agents: vec!["a1".into()], ..msg(&sent_id, 50, "you", "", false) });
+    }
+    desk.unsend(sent_id).unwrap();
+    let view = desk.view();
+    assert_eq!(view.uploads.len(), 2, "both attachments restored to tray");
+    assert_eq!(view.uploads[0].id, "att-photo");
+    assert_eq!(view.uploads[0].state, UploadState::Ready);
+    assert_eq!(view.uploads[0].look, Some(photo_look));
+    assert_eq!(view.uploads[1].id, "att-pdf");
+    assert_eq!(view.uploads[1].state, UploadState::Ready);
+    assert_eq!(view.uploads[1].name, "spec.pdf");
+    assert_eq!(view.uploads[1].total, 4200);
+
+    // Sending again reuses the exact same server attachment ids without re-uploading.
+    assert_eq!(desk.send("check these again".into(), None, None, Some("a1".into())), None);
+    let resent = radio.unsent().pop().expect("resent outgoing");
+    assert_eq!(resent.attachments, vec!["att-photo".to_string(), "att-pdf".to_string()]);
+    desk.stop();
 }

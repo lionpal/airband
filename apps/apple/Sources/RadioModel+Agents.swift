@@ -450,9 +450,11 @@ extension RadioModel {
             self.refresh()
             self.queueActions.finish(m.id)
             if let wrong { self.notice = .error(wrong); return }
-            guard action == .takeBack, !m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            self.backInBox = m.text
-            self.typeNow = true
+            guard action == .takeBack else { return }
+            if !m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.backInBox = m.text
+                self.typeNow = true
+            }
         }
     }
 

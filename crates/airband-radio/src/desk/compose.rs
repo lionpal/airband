@@ -153,15 +153,100 @@ impl State {
             None => PickedAim { re: Some(id), agent: None },
         }
     }
-    /// The agent the message he picked is from, by id, when it is anybody: the writer of a line between agents on
-    /// two computers when this phone has it.
+    /// The agent the message he picked is from, by id, when it is anybody: resolved through [`State::picked_target`]
+    /// so tapping a peer line inside an agent's chat stays with that agent, and tapping a managed worker outside its
+    /// own chat routes to a direct-report participant or its lead.
     pub(super) fn picked_agent(&self) -> Option<String> {
         let id = self.picked.as_ref()?;
         let all = self.merged();
         let m = all.iter().find(|m| m.id == *id)?;
-        // a line between agents: its writer, by the id its own computer gave, else as its header names it
-        let writer = m.peer.as_ref().and_then(|p| p.writer.clone().or_else(|| m.writer.agent.clone()));
-        writer.filter(|w| self.with_agent(w).is_some()).or_else(|| m.agent.clone().filter(|a| !a.is_empty()))
+        self.picked_target(m)
+    }
+    /// Whether `id` is an active agent that reports directly to him (not archived, hidden, or reporting to a lead).
+    pub(super) fn is_direct_report(&self, id: &str) -> bool {
+        self.everyone().iter().any(|a| a.id == id && !a.archived && !a.hidden && a.reports_to.is_none())
+    }
+    /// Whether `id` is a managed worker reporting to another agent.
+    pub(super) fn is_managed_worker(&self, id: &str) -> bool {
+        self.everyone().iter().any(|a| a.id == id && a.reports_to.is_some())
+    }
+    /// The top-level direct-report lead at the head of a worker's `reports_to` chain, if one is live here.
+    pub(super) fn top_lead(&self, worker_id: &str) -> Option<String> {
+        let all = self.everyone();
+        let mut current = all.iter().copied().find(|a| a.id == worker_id)?;
+        let mut seen = HashSet::new();
+        seen.insert(current.id.clone());
+        while let Some(lead) = current.reports_to.as_deref() {
+            let lead_trim = lead.trim();
+            if lead_trim.is_empty() {
+                return None;
+            }
+            let by_lead = self.leads.get(&lead_trim.to_lowercase());
+            let matches = |a: &&ChatAgent| match (&a.defined_as, by_lead) {
+                (Some(name), _) => name.trim().eq_ignore_ascii_case(lead_trim),
+                (None, Some(id)) => a.id == *id,
+                (None, None) => a.callsign.trim().eq_ignore_ascii_case(lead_trim)
+                    || (!a.number.trim().is_empty() && a.number.trim().eq_ignore_ascii_case(lead_trim)),
+            };
+            // Prefer a live visible parent over an archived/hidden copy with the same name.
+            let next = all
+                .iter()
+                .copied()
+                .find(|a| !a.archived && !a.hidden && matches(a))
+                .or_else(|| all.iter().copied().find(|a| matches(a)))?;
+            if !seen.insert(next.id.clone()) {
+                return None;
+            }
+            if next.reports_to.is_none() && !next.archived && !next.hidden {
+                return Some(next.id.clone());
+            }
+            current = next;
+        }
+        None
+    }
+    /// Who words replying to `m` should address, shared by the composer pill and delivery routing so they never
+    /// disagree:
+    /// - Inside an agent's own chat, picking a peer message involving that agent replies to that agent (with the
+    ///   peer message as context) instead of hijacking to the other side.
+    /// - Outside a worker's own chat, picking a message from a managed worker targets a direct-report participant
+    ///   on the message, or walks up `reports_to` to its top-level lead.
+    pub(super) fn picked_target(&self, m: &ChatMessage) -> Option<String> {
+        if let Some(p) = &m.peer {
+            let writer = p.writer.clone().or_else(|| m.writer.agent.clone()).filter(|w| self.with_agent(w).is_some());
+            let reader = m.reader.as_ref().and_then(|r| r.agent.clone()).filter(|r| self.with_agent(r).is_some());
+            if let Some(focused) = self.focus.agent.as_deref()
+                && self.with_agent(focused).is_some()
+                && (writer.as_deref() == Some(focused) || reader.as_deref() == Some(focused) || p.agents.iter().any(|a| a == focused))
+            {
+                return Some(focused.to_string());
+            }
+            if let Some(w) = writer.as_ref().filter(|w| self.is_direct_report(w)) {
+                return Some(w.clone());
+            }
+            if let Some(r) = reader.as_ref().filter(|r| self.is_direct_report(r)) {
+                return Some(r.clone());
+            }
+            if let Some(w) = writer.as_deref()
+                && let Some(lead) = self.top_lead(w)
+            {
+                return Some(lead);
+            }
+            if let Some(a) = p.agents.iter().find(|a| self.is_direct_report(a)) {
+                return Some(a.clone());
+            }
+            if let Some(a) = m.agent.as_ref().filter(|a| !a.is_empty() && self.is_direct_report(a)) {
+                return Some(a.clone());
+            }
+            return writer.or_else(|| m.agent.clone().filter(|a| !a.is_empty()));
+        }
+        let raw = m.agent.clone().filter(|a| !a.is_empty())?;
+        if self.focus.agent.as_deref() == Some(raw.as_str()) {
+            return Some(raw);
+        }
+        if self.is_managed_worker(&raw) {
+            return self.top_lead(&raw).or(Some(raw));
+        }
+        Some(raw)
     }
     /// He answered this message another way (a button, his words to it) or let it go: it stays picked, and what
     /// he sends next goes to its agent.
@@ -198,14 +283,15 @@ fn agent_here(state: &State, m: &ChatMessage) -> bool {
 pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], listed: &[DeskRoom], agents: &[&ChatAgent], on: DeviceKind) -> DeskComposer {
     // a message he picked that is no longer in the chat, or whose agent ended or was put away, is not picked
     let picked = state.picked.as_ref().and_then(|id| all.iter().find(|m| m.id == *id)).filter(|m| agent_here(state, m));
+    let everyone = state.everyone();
+    let find_agent = |id: &str| agents.iter().copied().find(|a| a.id == id).or_else(|| everyone.iter().copied().find(|a| a.id == id));
     let named = state.named_agent();
-    let looking = named.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id));
+    let looking = named.as_deref().and_then(find_agent);
     let (agent, to) = match picked {
-        // who said it, by what it is called now: the same agent his words go to (`picked_agent`), the writer of a
-        // message between agents too
+        // who it goes to, by what it is called now: the same agent his words go to (`picked_agent`)
         Some(m) => {
             let id = state.picked_agent();
-            let name = id.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map(|a| a.callsign.clone());
+            let name = id.as_deref().and_then(find_agent).map(|a| a.callsign.clone());
             (id, name.or_else(|| Some(m.writer.name.clone()).filter(|n| !n.is_empty())).or_else(|| Some(m.from.clone())))
         }
         None => (looking.map(|a| a.id.clone()), looking.map(|a| a.callsign.clone())),
@@ -225,7 +311,10 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
     let undo = picked.map(|_| deselect(on));
     let send_to = match (&agent, &to) {
         (Some(id), Some(name)) => {
-            let found = rooms.iter().find_map(|r| r.members.iter().find(|m| m.id == *id).map(|m| (m.badge.clone(), r.colour)));
+            let found = rooms
+                .iter()
+                .find_map(|r| r.members.iter().find(|m| m.id == *id).map(|m| (m.badge.clone(), r.colour)))
+                .or_else(|| find_agent(id).filter(|a| !a.badge.is_empty()).map(|a| (a.badge.clone(), state.colour(&a.room))));
             let (badge, colour) = found.or_else(|| picked.filter(|m| !m.badge.is_empty()).map(|m| (m.badge.clone(), m.colour))).map_or((None, None), |(b, c)| (Some(b), c));
             Some(DeskSendTo { badge, colour, name: name.clone(), undo })
         }
@@ -244,7 +333,7 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
         (false, true, Some(to)) => Some(format!("to {to} \u{b7} {}", deselect(on))),
         _ => None,
     };
-    let commands_title = agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map_or_else(|| super::slash::title_for(None), |a| super::slash::title_for(Some(&a.harness)));
+    let commands_title = agent.as_deref().and_then(find_agent).map_or_else(|| super::slash::title_for(None), |a| super::slash::title_for(Some(&a.harness)));
     // for someone already: what he picked, the agent he is looking at, or the turn he is taking (an answer, a
     // picture's agent)
     let aimed = picked.is_some() || looking.is_some() || (state.turn_aimed && shown != MicState::Shut);

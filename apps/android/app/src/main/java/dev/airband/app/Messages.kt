@@ -108,7 +108,7 @@ private fun Speaker(radio: Radio, m: ChatMessage) {
 /// One end of a message between agents: its agent's chat, or the conversation when the agent is not known here.
 @Composable
 private fun End(radio: Radio, m: ChatMessage, who: ChatWho) {
-    Box(Modifier.clickable { val a = who.agent; if (a != null && radio.member(a) != null) radio.look(agent = a) else openThread(radio, m) }) {
+    Box(Modifier.clickable { val a = who.agent; if (a != null && radio.hasAgent(a)) radio.look(agent = a) else openThread(radio, m) }) {
         Who(who, 13.sp, FontWeight.SemiBold, Palette.quiet, 20.dp)
     }
 }

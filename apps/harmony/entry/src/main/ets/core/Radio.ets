@@ -7,13 +7,14 @@ import {
   RadioStatus_Sending, NoteLevel, ChoiceJob, Vault, VaultRust, LinksFound, LinksFound_Found, LinksFound_Nothing,
   KeptLinks, KeptLinks_Found, KeptLinks_Nothing, KeptLinks_Unread, LinksNow, RadioStatus_Speaking, JoinView, loadCatalog, pairingLinks,
   keepPairingLinks, colours, RadioException, errorWords, MicState, MicTap, ChatMessage, ChatPicture, DeskWhole_Here, DeskMember,
-  DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink, VoiceChoice, DeskPoking_Failed
+  DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink, VoiceChoice, DeskPoking_Failed, UploadState
 } from './airband_radio';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
 import { audio } from '@kit.AudioKit';
 import { micStartFailure, nativeVault, setWatching, stopPlaying, stopRecording, log } from 'libairband_ohos.so';
 import { fileIo } from '@kit.CoreFileKit';
+import { image } from '@kit.ImageKit';
 import { TrayItem, Viewing, attachDir } from './Attach';
 import { media } from '@kit.MediaKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -363,13 +364,38 @@ export class Radio {
    * the phone while the desk still holds it for that message, and are deleted after.
    */
   private letGoOfSent(v: DeskView): void {
-    if (this.tray.length == 0 && this.sentFiles.length == 0) {
+    if (this.tray.length == 0 && this.sentFiles.length == 0 && v.uploads.length == 0) {
       return;
     }
     const sent = this.tray.filter(t => !v.uploads.some(u => u.id == t.id));
     if (sent.length > 0) {
       this.tray = this.tray.filter(t => v.uploads.some(u => u.id == t.id));
       sent.forEach(t => this.sentFiles.push(t.id));
+    }
+    // Attachments restored into the tray by the core (for example after Take back).
+    const restored = v.uploads.filter(u => u.state == UploadState.Ready && !this.tray.some(t => t.id == u.id));
+    if (restored.length > 0) {
+      let nextNum = this.tray.reduce((max, t) => Math.max(max, t.number), 0) + 1;
+      const added: TrayItem[] = [];
+      for (const u of restored) {
+        const look = u.look;
+        const item = new TrayItem(
+          u.id,
+          u.name.length > 0 ? u.name : 'File',
+          Number(u.total),
+          look !== null,
+          look !== null && look.video,
+          nextNum++
+        );
+        if (look !== null) {
+          item.made = look.video ? null : look.still;
+          image.createImageSource(look.still).createPixelMap().then((pm: image.PixelMap) => {
+            item.thumb = pm;
+          }).catch(() => {});
+        }
+        added.push(item);
+      }
+      this.tray = this.tray.concat(added);
     }
     const done = this.sentFiles.filter(id => !v.held.includes(id));
     if (done.length == 0) {

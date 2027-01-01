@@ -33,7 +33,7 @@ struct Speaker {
 
   end(who: ChatWho): void {
     const r = this.radio!;
-    if (who.agent !== null && r.member(who.agent) !== null) {
+    if (who.agent !== null && (r.member(who.agent) !== null || (r.view !== null && r.view.workers.some(w => w.id == who.agent)))) {
       r.look(null, who.agent);
     } else {
       Lines.openThread(r, this.m!);

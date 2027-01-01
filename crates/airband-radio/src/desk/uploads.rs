@@ -164,13 +164,19 @@ pub(super) fn bind(shared: &Arc<Shared>, state: &mut State, id: &str, to: &Stati
         armed.push((u.station.clone(), u.shown.id.clone()));
         let moved = u.station != *to;
         u.station = to.clone();
-        if (moved || u.shown.state == UploadState::Failed) && !u.file_path.is_empty() {
-            u.dropped.store(true, Ordering::SeqCst);
-            u.dropped = Arc::new(AtomicBool::new(false));
-            u.shown.sent = 0;
-            u.shown.state = UploadState::Sending;
-            u.shown.why = None;
-            again.push((u.shown.id.clone(), u.file_path.clone(), u.name.clone(), u.dropped.clone()));
+        if moved || u.shown.state == UploadState::Failed {
+            if !u.file_path.is_empty() && std::path::Path::new(&u.file_path).is_file() {
+                u.dropped.store(true, Ordering::SeqCst);
+                u.dropped = Arc::new(AtomicBool::new(false));
+                u.shown.sent = 0;
+                u.shown.state = UploadState::Sending;
+                u.shown.why = None;
+                again.push((u.shown.id.clone(), u.file_path.clone(), u.name.clone(), u.dropped.clone()));
+            } else if moved {
+                // Restored from a taken-back message on another computer and no local copy remains to re-upload.
+                u.shown.state = UploadState::Failed;
+                u.shown.why = Some("Attach this file again to send it to another computer.".into());
+            }
         }
     }
     // armed on a radio, a file would go with whatever is said there next: it goes with this message by its id
@@ -201,10 +207,14 @@ pub(super) fn why_held(state: &State, id: &str) -> Option<String> {
         (None, _) => format!("Not delivered. {what} did not reach your computer."),
     })
 }
-/// A file of his going with a message: its id as it was sent, and how his line shows it.
+/// A file of his going with a message: its id as it was sent, where it was uploaded, and how his line shows it.
 #[derive(Clone)]
 pub(super) struct Going {
     upload: String,
+    station: StationId,
+    name: String,
+    total: u64,
+    file_path: String,
     shown: Shown,
 }
 /// How his line shows a file of his: by how it looks on the phone, with for a video the video kept on this phone
@@ -238,7 +248,7 @@ pub(super) fn looks<'a>(state: &State, going: impl Iterator<Item = &'a Upload>) 
                 }
                 None => Shown::File { name: u.name.clone(), bytes: u.shown.total },
             };
-            Going { upload: u.shown.id.clone(), shown }
+            Going { upload: u.shown.id.clone(), station: u.station.clone(), name: u.name.clone(), total: u.shown.total, file_path: u.file_path.clone(), shown }
         })
         .collect()
 }
@@ -313,6 +323,89 @@ pub(super) fn videos_on_phone(radio: &Radio, given: &[ChatPicture]) -> Vec<ChatP
             None => p.clone(),
         })
         .collect()
+}
+
+/// Put the attachments of a taken-back message back into the tray as already uploaded on its computer, so he
+/// can edit and resend without uploading them again. Falls back to server-provided video/file ids when the
+/// local send record is no longer in memory (for example after an app restart).
+pub(super) fn restore_from_unsend(state: &mut State, message_id: &str) {
+    let mut restored: Vec<(StationId, Upload)> = Vec::new();
+    if let Some(going) = state.looks.get(message_id).cloned() {
+        for g in going {
+            let look = match &g.shown {
+                Shown::Look { look, .. } => Some(look.clone()),
+                Shown::File { .. } => None,
+            };
+            let shown = DeskUpload {
+                id: g.upload.clone(),
+                name: g.name.clone(),
+                sent: g.total,
+                total: g.total,
+                state: UploadState::Ready,
+                why: None,
+                part: Some(1.0),
+                look: look.clone(),
+            };
+            restored.push((g.station.clone(), Upload { shown, station: g.station, message: None, dropped: Arc::default(), file_path: g.file_path, name: g.name, look }));
+        }
+    } else if let Some((computer, m)) = state.message(message_id) {
+        let station = computer.id();
+        let store = &computer.radio.store;
+        for p in &m.pictures {
+            let Some(v) = &p.video else { continue };
+            let still = p
+                .on_phone
+                .clone()
+                .filter(|path| std::path::Path::new(path).is_file())
+                .or_else(|| {
+                    let cached = store.pictures().join(format!("{}.jpg", p.id));
+                    cached.is_file().then(|| cached.display().to_string())
+                });
+            let look = still.map(|still| DeskLook { still, width: p.width, height: p.height, seconds: p.seconds, video: true });
+            let file_path = v.on_phone.clone().filter(|path| std::path::Path::new(path).is_file()).unwrap_or_default();
+            let shown = DeskUpload {
+                id: v.id.clone(),
+                name: String::new(),
+                sent: v.bytes,
+                total: v.bytes,
+                state: UploadState::Ready,
+                why: None,
+                part: Some(1.0),
+                look: look.clone(),
+            };
+            restored.push((station.clone(), Upload { shown, station: station.clone(), message: None, dropped: Arc::default(), file_path, name: String::new(), look }));
+        }
+        for f in &m.files {
+            let Some(id) = &f.id else { continue };
+            let shown = DeskUpload {
+                id: id.clone(),
+                name: f.name.clone(),
+                sent: f.bytes,
+                total: f.bytes,
+                state: UploadState::Ready,
+                why: None,
+                part: Some(1.0),
+                look: None,
+            };
+            restored.push((station.clone(), Upload { shown, station: station.clone(), message: None, dropped: Arc::default(), file_path: String::new(), name: f.name.clone(), look: None }));
+        }
+    }
+    let mut armed = Vec::new();
+    for (station, upload) in restored {
+        if state.computer(&station).is_none() {
+            continue;
+        }
+        if state.uploads.iter().any(|u| u.message.is_none() && u.shown.id == upload.shown.id) {
+            continue;
+        }
+        armed.push((station, upload.shown.id.clone()));
+        state.uploads_mut().push(upload);
+    }
+    for (station, id) in armed {
+        if let Some(c) = state.computer(&station) {
+            c.radio.arm(id);
+        }
+    }
 }
 
 /// Where the files in the tray are, among his computers now: everything attached to one message goes to one
@@ -436,7 +529,7 @@ impl Desk {
             let re = re.or_else(|| state.picked.clone());
             let station = files_at(&state).or_else(|| pick_station(&state, "", re.as_deref(), room.as_deref(), agent.as_deref())).ok_or_else(RadioError::no_computer)?;
             state.computer(&station).ok_or_else(RadioError::no_computer)?;
-            let shown = DeskUpload { id: id.clone(), name: String::new(), sent: 0, total: 0, state: UploadState::Preparing, why: None, part: None };
+            let shown = DeskUpload { id: id.clone(), name: String::new(), sent: 0, total: 0, state: UploadState::Preparing, why: None, part: None, look: None };
             state.uploads_mut().push(Upload { shown, station, message: None, dropped: Arc::default(), file_path: String::new(), name: String::new(), look: None });
         }
         self.shared.host.changed();
