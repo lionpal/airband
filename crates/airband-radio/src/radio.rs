@@ -550,6 +550,11 @@ impl Radio {
         Ok(self.link.call::<at::Around>(None, &wire::AroundQuery { id: id.into() }, &Nothing {})?.messages)
     }
 
+    /// Messages in `agent`'s chat that carry pictures, videos, or files, newest first.
+    pub(crate) fn agent_media(&self, agent: &str) -> Result<Vec<airband_core::radio::Message>, RadioError> {
+        Ok(self.link.call::<at::Media>(None, &wire::MediaQuery { agent: agent.into(), limit: Some(wire::MediaQuery::MOST) }, &Nothing {})?.messages)
+    }
+
     /// Those lines are kept with the rest of the chat, and stay however old they are until another found message
     /// is opened: an agent's chat then has the message he found in it, with what was said around it.
     pub(crate) fn keep_found(&self, lines: &[airband_core::radio::Message]) {

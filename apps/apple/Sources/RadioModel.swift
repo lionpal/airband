@@ -41,6 +41,8 @@ import AppKit
     @Published var orgAsk: TeamOrgAsk?
     /// A named agent's Edit agent sheet, while it is open.
     @Published var editAgentAsk: EditAgentAsk?
+    /// An agent's shared media gallery sheet, while it is open.
+    @Published var mediaAsked: MediaAsk?
     /// Last loaded agents-in-memory snapshot so Edit agent and Agents open instantly without waiting on network sync.
     var cachedDefinedAgents: DefinedAgents?
     /// The message or question he opened to read whole with what came before it. One for the whole app, shown

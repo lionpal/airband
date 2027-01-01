@@ -63,6 +63,16 @@ pub(super) async fn around(State(app): State<Arc<App>>, Speaking(version): Speak
     Ok(Json(wire::Lines { messages: lines.iter().map(|e| inner.message(e)).collect() }.in_version(version)))
 }
 
+/// Every message in one agent's chat that carries pictures, videos, or files, newest first.
+pub(super) async fn media(State(app): State<Arc<App>>, Speaking(version): Speaking, Ask(q): Ask<at::Media>) -> Answer<at::Media> {
+    let most = q.limit.unwrap_or(wire::MediaQuery::MOST).clamp(1, wire::MediaQuery::MOST);
+    let store = app.store.clone();
+    let agent = q.agent.clone();
+    let lines = tokio::task::spawn_blocking(move || store.media_for(&agent, most)).await.unwrap_or_default();
+    let inner = app.read();
+    Ok(Json(wire::Lines { messages: lines.iter().map(|e| inner.message(e)).collect() }.in_version(version)))
+}
+
 /// One message: its whole words, as read aloud (`form=spoken`, or `part=asked` for its line as a call reads it),
 /// as written (`form=full`), or in more detail than its short version.
 pub(super) async fn message(State(app): State<Arc<App>>, Path(id): Path<String>, Ask(q): Ask<at::Message>) -> Answer<at::Message> {

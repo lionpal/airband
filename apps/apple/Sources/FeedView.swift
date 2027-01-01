@@ -218,6 +218,7 @@ struct FeedView: View {
         .sheet(item: $model.newAgentAsk) { ask in NewAgentSheet(room: ask.room, helper: ask.helper).joinSheet().environmentObject(model).windowButtons() }
         .sheet(item: $model.orgAsk) { ask in TeamOrgSheet(room: ask.room).environmentObject(model).windowButtons() }
         .sheet(item: $model.editAgentAsk) { ask in EditAgentSheet(name: ask.name, sessionId: ask.sessionId, definedId: ask.definedId).environmentObject(model).windowButtons() }
+        .sheet(item: $model.mediaAsked) { ask in AgentMediaSheet(ask: ask).environmentObject(model).windowButtons() }
         .sheet(item: $model.handoffAsk) { ask in HandoffSheet(agent: ask.agent).joinSheet().environmentObject(model).windowButtons() }
         .sheet(item: $model.unstartedAsk) { ask in UnstartedSheet(computer: ask.computer).joinSheet().environmentObject(model).windowButtons() }
         .conversationSheet(model)

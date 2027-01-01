@@ -243,6 +243,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Recent, _, _>(r, recent);
     let r = serve::<at::Search, _, _>(r, search);
     let r = serve::<at::Around, _, _>(r, around);
+    let r = serve::<at::Media, _, _>(r, media);
     let r = serve::<at::Project, _, _>(r, project);
     let r = serve::<at::TakeOver, _, _>(r, takeover);
     let r = serve::<at::GiveBack, _, _>(r, giveback);

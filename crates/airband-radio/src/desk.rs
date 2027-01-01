@@ -490,6 +490,9 @@ pub(crate) struct State {
     /// The latest activity received during this desk session.
     live: live::Live,
     live_open: bool,
+    /// Historical messages fetched by [`Desk::agent_media`] that may fall outside `computer.messages`, mapped
+    /// to the computer that holds their pictures, videos, and files.
+    pub(super) media_station: HashMap<String, StationId>,
     /// Every computer's messages merged, as [`State::merged`] last made them: kept until something they are
     /// made from changes ([`State::changed`]).
     merged: std::cell::OnceCell<Arc<Vec<ChatMessage>>>,
@@ -666,9 +669,12 @@ impl State {
         }
         all().find(|(s, a)| s.own_room(&a.team) == room).map(|(_, a)| a.room.clone())
     }
-    /// The computer a message is in.
+    /// The computer a message is in (including historical messages loaded for an agent's shared media gallery).
     fn owner(&self, message: &str) -> Option<&Computer> {
-        self.computers.iter().find(|s| s.messages.iter().any(|m| m.id == message))
+        self.computers
+            .iter()
+            .find(|s| s.messages.iter().any(|m| m.id == message))
+            .or_else(|| self.media_station.get(message).and_then(|st| self.computer(st)))
     }
     fn message(&self, id: &str) -> Option<(&Computer, &ChatMessage)> {
         self.computers.iter().find_map(|s| s.messages.iter().find(|m| m.id == id).map(|m| (s, m)))

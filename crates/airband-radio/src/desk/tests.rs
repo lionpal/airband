@@ -3501,3 +3501,56 @@ fn taking_back_a_queued_message_restores_its_attachments_to_the_tray_without_reu
     assert_eq!(resent.attachments, vec!["att-photo".to_string(), "att-pdf".to_string()]);
     desk.stop();
 }
+
+/// An utterance stuck in Stage::Taken (empty trail) past the grace window moves out of `sending...` into
+/// `view.sending` with a status message and can be deleted via `discard_unsent` instead of becoming a zombie.
+#[test]
+fn an_overdue_taken_message_moves_to_sending_and_can_be_discarded() {
+    let state = two();
+    let radio = state.computers[0].radio.clone();
+    let desk = desk_of(state);
+    let long_ago = now_ms().saturating_sub(60_000);
+    let out = Outgoing { id: "stuck-taken".into(), at: long_ago, taken_at: Some(long_ago), stage: Stage::Taken, to: vec!["shop two".into()], ..Outgoing::of("video post".into()) };
+    radio.queue_as(out, Carry::Nothing);
+    let view = desk.view();
+    assert!(!view.feed.iter().any(|m| m.id == "stuck-taken"), "must leave on_its_way feed bubble once overdue");
+    let row = view.sending.iter().find(|s| s.id == "stuck-taken").expect("shown in view.sending with Delete");
+    assert_eq!(row.trying.as_deref(), Some("Waiting for your computer to finish."));
+    assert_eq!(desk.discard_unsent("stuck-taken".into()).as_deref(), Some("video post"));
+    assert!(radio.unsent().is_empty(), "zombie message cleanly deleted");
+}
+
+/// `agent_media` merges tower media history with local messages newest-first and registers their station so
+/// opening historical pictures/videos/files works even when they scrolled past the feed window.
+#[test]
+fn agent_media_returns_newest_first_and_registers_owner_for_older_messages() {
+    use airband_core::radio::{Feed, Message, wire::{Done, Lines, at}};
+    let tower = Arc::new(fake::FakeTower::default());
+    let roster: Vec<airband_core::radio::RosterEntry> = serde_json::from_value(serde_json::json!([
+        { "id": "a1", "callsign": { "project": "shop", "number": "1", "named": false }, "team": "t1", "harness": "claude-code", "waiting": true, "state": "idle", "reach": { "kind": "reaches" } }
+    ])).unwrap();
+    tower.answers::<at::Feed>(&Feed { station: "mini".into(), roster, ..Feed::default() });
+    tower.answers::<at::Seen>(&Done {}).answers::<at::Heard>(&Done {});
+    let old: Message = serde_json::from_value(serde_json::json!({
+        "seq": 5, "id": "old-pic-msg", "at": 1000, "from": "shop 1", "group": "shop", "text": "older pic", "agent": "a1",
+        "pictures": [{ "id": "pic-old", "width": 640, "height": 480, "bytes": 123 }]
+    })).unwrap();
+    let newer: Message = serde_json::from_value(serde_json::json!({
+        "seq": 20, "id": "new-pic-msg", "at": 2000, "from": "shop 1", "group": "shop", "text": "newer pic", "agent": "a1",
+        "pictures": [{ "id": "pic-new", "width": 640, "height": 480, "bytes": 456 }]
+    })).unwrap();
+    tower.answers::<at::Media>(&Lines { messages: vec![old, newer] });
+    let real = tower.clone();
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), move |_| real.clone());
+    desk.set_links(vec!["airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t&name=mini".into()]);
+    for _ in 0..300 {
+        if !desk.shared.state.lock().unwrap().everyone().is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let got = desk.agent_media("a1".into());
+    assert_eq!(got.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["new-pic-msg", "old-pic-msg"]);
+    assert!(desk.owner("old-pic-msg").is_ok(), "older media message resolves its station for fetching pictures/videos");
+    desk.stop();
+}

@@ -556,6 +556,23 @@ impl Store {
         lines
     }
 
+    /// Messages in one agent's chat that carry pictures, videos, or files, newest first (at most `most`).
+    pub(super) fn media_for(&self, agent: &str, most: u32) -> Vec<Entry> {
+        let agent = agent.trim();
+        if agent.is_empty() {
+            return Vec::new();
+        }
+        let columns = MESSAGE_COLUMNS.map(|(name, ..)| name).join(", ");
+        let sql = format!(
+            "select {columns} from messages \
+             where (agent = ?1 or (json_valid(to_agents) and exists (select 1 from json_each(to_agents) where value = ?1))) \
+             and ((pictures is not null and pictures != '' and pictures != '[]') \
+                  or (files is not null and files != '' and files != '[]')) \
+             order by seq desc limit ?2"
+        );
+        self.lines("reading agent media", &sql, &[&agent, &(most as i64)])
+    }
+
     /// Write what changed in the state: each kept table under its own key, and the messages, in one go. All of it
     /// is written or none of it is, and an error says so: the caller keeps the batch and tries again.
     pub(super) fn write(&self, batch: &Batch) -> rusqlite::Result<()> {

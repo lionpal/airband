@@ -110,7 +110,7 @@ impl Desk {
     pub fn open_video(&self, message_id: String, video: ChatVideo) {
         let radio = {
             let mut state = self.shared.state.lock().unwrap();
-            let radio = state.computers.iter().find(|s| s.messages.iter().any(|m| m.id == message_id)).map(|s| s.radio.clone());
+            let radio = state.owner(&message_id).map(|s| s.radio.clone());
             let kept = radio.as_ref().map(|r| r.store.video(&video.id));
             match video_from(&video, kept.as_deref()) {
                 VideoFrom::Phone(path) => {
@@ -158,11 +158,7 @@ impl Desk {
     /// Also records it in [`DeskView::videos`] so Save/Share sees it immediately.
     pub fn video_cached(&self, message_id: String, video: ChatVideo) -> Option<String> {
         let mut state = self.shared.state.lock().unwrap();
-        let kept = state
-            .computers
-            .iter()
-            .find(|s| s.messages.iter().any(|m| m.id == message_id))
-            .map(|s| s.radio.store.video(&video.id));
+        let kept = state.owner(&message_id).map(|s| s.radio.store.video(&video.id));
         match video_from(&video, kept.as_deref()) {
             VideoFrom::Phone(path) => {
                 if state.videos.get(&video.id) != Some(&DeskVideo::Here { path: path.clone() }) {
@@ -181,7 +177,7 @@ impl Desk {
     pub fn video_slice(&self, message_id: String, video: ChatVideo, offset: u64, length: u32) -> Result<DeskVideoSlice, RadioError> {
         let (on_phone, radio) = {
             let state = self.shared.state.lock().unwrap();
-            let radio = state.computers.iter().find(|s| s.messages.iter().any(|m| m.id == message_id)).map(|s| s.radio.clone());
+            let radio = state.owner(&message_id).map(|s| s.radio.clone());
             let on_phone = video.on_phone.as_deref().map(std::path::Path::new).filter(|f| f.is_file()).map(|f| f.to_path_buf());
             (on_phone, radio)
         };
@@ -222,7 +218,7 @@ impl Desk {
         let Some(id) = file.id.clone() else { return };
         let radio = {
             let mut state = self.shared.state.lock().unwrap();
-            let radio = state.computers.iter().find(|s| s.messages.iter().any(|m| m.id == message_id)).map(|s| s.radio.clone());
+            let radio = state.owner(&message_id).map(|s| s.radio.clone());
             let kept = radio.as_ref().map(|r| r.store.file(&id, &file.name)).filter(|k| k.is_file());
             if let Some(kept) = kept {
                 state.files.insert(id, DeskVideo::Here { path: kept.display().to_string() });

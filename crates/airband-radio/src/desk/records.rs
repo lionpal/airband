@@ -926,17 +926,37 @@ pub struct DeskTake {
 
 /// How long the tries at sending something go on before how they go is shown to him, in milliseconds.
 const TRYING_SHOWN_AFTER_MS: u64 = 10_000;
+/// How long an utterance accepted by his computer (`Stage::Taken`) or stalled before a failed try waits
+/// before showing a retry/delete row instead of staying stuck in `sending...`.
+const TAKEN_SHOWN_AFTER_MS: u64 = 30_000;
 
-/// Whether how the tries at sending it go is worth showing him: only once they have gone on for
-/// [`TRYING_SHOWN_AFTER_MS`] and said something, while it has not been turned away.
+/// Whether how the tries at sending it go is worth showing him: tried in vain for
+/// [`TRYING_SHOWN_AFTER_MS`], or taken/unsettled for [`TAKEN_SHOWN_AFTER_MS`], while it has not been
+/// turned away.
 pub(crate) fn still_trying(o: &crate::Outgoing) -> bool {
-    o.undelivered.is_none() && !o.trail.is_empty() && o.last_tried >= o.at + TRYING_SHOWN_AFTER_MS
+    if o.undelivered.is_some() {
+        return false;
+    }
+    if !o.trail.is_empty() && o.last_tried >= o.at + TRYING_SHOWN_AFTER_MS {
+        return true;
+    }
+    let now = airband_core::clock::now_ms();
+    match o.stage {
+        crate::Stage::Taken => o.taken_at.unwrap_or(o.at).saturating_add(TAKEN_SHOWN_AFTER_MS) <= now,
+        crate::Stage::Trying => o.at > 0 && o.at.saturating_add(TAKEN_SHOWN_AFTER_MS) <= now,
+        crate::Stage::Left | crate::Stage::Handed => false,
+    }
 }
 
 impl From<&crate::Outgoing> for DeskOutgoing {
     fn from(o: &crate::Outgoing) -> Self {
-        let trying = still_trying(o)
-            .then(|| o.trail.join(" "));
+        let trying = still_trying(o).then(|| {
+            if o.trail.is_empty() {
+                "Waiting for your computer to finish.".into()
+            } else {
+                o.trail.join(" ")
+            }
+        });
         let trying_since = trying.is_some().then_some(o.at);
         DeskOutgoing { id: o.id.clone(), shown: o.shown(), text: o.text.clone(), stage: o.stage, not_delivered: None, take_over: None, pick: false, trying, trying_since, recording: false, pictures: Vec::new(), files: Vec::new() }
     }

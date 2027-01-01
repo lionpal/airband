@@ -9,6 +9,29 @@ use crate::tower::state::Taking;
 /// An utterance that takes longer than this to answer is written down as slow.
 const SLOW: Duration = Duration::from_secs(10);
 
+/// Releases an utterance id from `Inner::answering` if `take()` is dropped while awaiting SQLite (for example
+/// when a client disconnects mid-request) or if the queued worker panics before finishing.
+struct AnsweringGuard {
+    app: Arc<App>,
+    id: String,
+    active: bool,
+}
+impl AnsweringGuard {
+    fn new(app: Arc<App>, id: String) -> Self {
+        Self { app, id, active: true }
+    }
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+impl Drop for AnsweringGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.app.change().answering.done(&self.id);
+        }
+    }
+}
+
 /// Something he said, from `radio`, which came the way `came` says (nothing when the request said it came some
 /// way the tower's own link does not write). It is answered at once: the tower has it,
 /// under its id. Working out who it is for and handing it over can take a model a while, and no request waits on
@@ -21,7 +44,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
     // The id is taken before anything is done: held among those being answered under the state's lock, so the
     // same utterance arriving twice (a retry, or two ways at once) is taken once. The record is then read
     // with that lock let go, so the database never holds up the rest of the tower; one that turns out to be
-    // answered already, or cannot be read, lets the id go again.
+    // answered already, or cannot be read, or whose request is dropped mid-await, lets the id go again.
     let taking = app.change().answering.take(u.id.as_str());
     if let Taking::Again { first_time } = taking {
         // said once: a radio waiting on it asks again every moment
@@ -30,6 +53,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
         }
         return Ok(Outcome::Taken);
     }
+    let mut guard = AnsweringGuard::new(app.clone(), u.id.to_string());
     let receipt = {
         let id = u.id.clone();
         app.db(move |store| store.begin_receipt(&id)).await
@@ -41,6 +65,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
             let reply = {
                 let mut inner = app.change();
                 inner.answering.done(u.id.as_str());
+                guard.disarm();
                 inner.answer_now(&u.id, kept)
             };
             log(format!("utterance {} from {} by {via}: already answered, the same answer given again", u.id, radio_tag(&radio)));
@@ -51,6 +76,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
             let reply = after_stopping(app, &handed);
             let mut inner = app.change();
             inner.answering.done(u.id.as_str());
+            guard.disarm();
             // written to its receipt with the next lines: asked again before then, it is the same answer
             inner.answered.push(Answered { id: u.id.to_string(), reply: reply.clone() });
             log(format!("utterance {} from {} by {via}: handed over part way before a restart; what came of it given, nothing handed over again", u.id, radio_tag(&radio)));
@@ -58,7 +84,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
         }
         // the radio keeps it and sends it again: answered now, it might be answered twice
         Receipt::Unknown(why) => {
-            app.change().answering.done(u.id.as_str());
+            drop(guard);
             log(format!("utterance {} from {} by {via}: whether it was answered could not be read ({why})", u.id, radio_tag(&radio)));
             return Err(Refusal::NotNow { reason: Say::RecordsUnchecked.said() });
         }
@@ -67,8 +93,9 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
     // one FIFO lane per radio, while direct messages addressed by agent id (and verdicts or launches) run in their
     // own lane so they never wait behind slow routing while still keeping messages to the same target in order
     let key = lane(&radio, &u);
-    let (app_, id) = (app.clone(), u.id.clone());
+    let app_ = app.clone();
     let queued = enqueue(app, key, Box::pin(async move {
+        let mut guard = guard;
         let app = app_;
         let began = Instant::now();
         // what "nothing said" means (no words, no files, no button, nobody picked) is the router's to say
@@ -96,12 +123,11 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
         } else {
             log(format!("utterance {}: its answer is not written down yet; it is kept as being answered", u.id));
         }
+        guard.disarm();
         inner.settle(&radio, &u.id, Outcome::Answered { reply });
     }));
     // a line whose worker has gone takes nothing: he is told to send it again, never told it was taken
     if !queued {
-        // nothing will answer it, so the same words sent again are answered then
-        app.change().answering.done(id.as_str());
         return Err(Refusal::NotNow { reason: "This computer could not take that. It tries again in a moment.".into() });
     }
     Ok(Outcome::Taken)
@@ -280,5 +306,17 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(crate::lock::held(&app.said).is_empty(), "drained lanes must be removed so idle tasks do not pile up");
+    }
+
+    #[test]
+    fn dropping_answering_guard_releases_the_id_so_retries_are_not_stuck_forever() {
+        let app = super::super::super::http::tests::app("guard-drop");
+        assert_eq!(app.change().answering.take("u-drop"), Taking::First);
+        {
+            let _guard = AnsweringGuard::new(app.clone(), "u-drop".into());
+            assert!(app.read().answering.has("u-drop"));
+        }
+        assert!(!app.read().answering.has("u-drop"), "dropped guard must release answering id");
+        assert_eq!(app.change().answering.take("u-drop"), Taking::First);
     }
 }

@@ -191,7 +191,11 @@ extension FeedView {
                     }
                 }
                 Spacer(minLength: 4)
-                NewAgentButton(room: team)
+                Button { model.mediaAsked = MediaAsk(agent: agent.id, title: title) } label: {
+                    RoundIcon("photo.on.rectangle.angled", side: 34, glyph: 15, weight: .semibold).foregroundStyle(Palette.ink)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Shared media").tip("Shared media")
                 if let menu = model.view.agentMenu, menu.agent == agent.id {
                     AgentMenuButton(menu: menu, chip: "\(title) \(agent.state) \(agent.badge) \(String(describing: team.colour)) \(agent.unread)") {
                         RoundIcon("ellipsis", side: 34, glyph: 15, weight: .semibold).foregroundStyle(Palette.ink)
@@ -223,6 +227,11 @@ extension FeedView {
                     }
                 }
                 Spacer(minLength: 4)
+                Button { model.mediaAsked = MediaAsk(agent: worker.id, title: title) } label: {
+                    RoundIcon("photo.on.rectangle.angled", side: 34, glyph: 15, weight: .semibold).foregroundStyle(Palette.ink)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Shared media").tip("Shared media")
                 if let menu = model.view.agentMenu, menu.agent == worker.id {
                     AgentMenuButton(menu: menu, chip: "\(title) \(worker.state) \(worker.badge)") {
                         RoundIcon("ellipsis", side: 34, glyph: 15, weight: .semibold).foregroundStyle(Palette.ink)
@@ -280,6 +289,11 @@ extension FeedView {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
+                Button { model.mediaAsked = MediaAsk(agent: apart.id, title: apart.callsign) } label: {
+                    RoundIcon("photo.on.rectangle.angled", side: 34, glyph: 15, weight: .semibold).foregroundStyle(Palette.ink)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Shared media").tip("Shared media")
                 if let menu = model.view.agentMenu, menu.agent == apart.id {
                     AgentMenuButton(menu: menu, chip: "\(apart.callsign) \(apart.badge)") {
                         RoundIcon("ellipsis", side: 34, glyph: 15, weight: .semibold).foregroundStyle(Palette.ink)

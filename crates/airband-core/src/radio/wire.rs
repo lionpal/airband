@@ -125,8 +125,23 @@ impl AroundQuery {
     pub const EACH_SIDE: u32 = 15;
 }
 
-/// The answer to `GET search` (newest first) and to `GET around` (oldest first): chat lines, each as the feed
-/// gives it.
+/// `GET media`: every message with pictures, videos, or files in one agent's chat, newest first.
+/// Added within `airband.radio/9`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaQuery {
+    /// The agent's id.
+    pub agent: String,
+    /// The most messages to send; the computer sends no more than [`MediaQuery::MOST`] whatever is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+impl MediaQuery {
+    pub const MOST: u32 = 200;
+}
+
+/// The answer to `GET search` (newest first), `GET media` (newest first) and `GET around` (oldest first): chat
+/// lines, each as the feed gives it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Lines {
     pub messages: Vec<super::Message>,
@@ -231,6 +246,8 @@ pub mod at {
         Search: Get "/v1/radio/search", SearchQuery, Nothing => Lines;
         /// New within `airband.radio/9`: an agent's lines on either side of one line.
         Around: Get "/v1/radio/around", AroundQuery, Nothing => Lines;
+        /// New within `airband.radio/9`: every message with pictures, videos or files in one agent's chat, newest first.
+        Media: Get "/v1/radio/media", MediaQuery, Nothing => Lines;
         Project: Post "/v1/radio/project", Nothing, NewProject => ProjectMade;
         TakeOver: Post "/v1/radio/takeover", Nothing, crate::radio::TakeOver => crate::radio::TakeOverAnswer;
         GiveBack: Post "/v1/radio/giveback", Nothing, crate::radio::GiveBack => crate::radio::GivenBack;

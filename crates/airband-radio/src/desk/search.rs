@@ -225,6 +225,54 @@ impl Desk {
         lines.into_iter().map(crate::chat::chat).map(|m| DeskFoundLine { found: m.id == id, who: who(&m), id: m.id, his: m.his, at: m.at, text: m.text }).collect()
     }
 
+    /// Every message in `agent_id`'s chat that carries pictures, videos, or files, newest first. Asks the
+    /// computer that runs the agent for its full stored history and merges with any local messages on the phone
+    /// (falling back to local messages on older towers or when offline). Blocks: call off the main thread.
+    pub fn agent_media(&self, agent_id: String) -> Vec<ChatMessage> {
+        let found = {
+            let state = self.shared.state.lock().unwrap();
+            state.with_agent(&agent_id).map(|c| (c.id(), c.radio.clone()))
+        };
+        let Some((station, radio)) = found else { return Vec::new() };
+        let remote = radio.agent_media(&agent_id).unwrap_or_default();
+        let mut state = self.shared.state.lock().unwrap();
+        let Some(computer) = state.computer(&station) else { return Vec::new() };
+        let local_matches = |m: &ChatMessage| {
+            (!m.pictures.is_empty() || !m.files.is_empty())
+                && (m.agent.as_deref() == Some(agent_id.as_str()) || (m.his && m.to_agents.iter().any(|a| a == &agent_id)))
+        };
+        let mut by_id: HashMap<String, ChatMessage> = HashMap::new();
+        for m in computer.messages.iter().filter(|m| local_matches(m)) {
+            let mut m = m.clone();
+            if let Some(looks) = super::uploads::looks_of(&state, &m.id, &m.pictures) {
+                m.pictures = looks;
+            } else if !m.pictures.is_empty() {
+                m.pictures = super::uploads::videos_on_phone(&computer.radio, &m.pictures);
+            }
+            by_id.insert(m.id.clone(), m);
+        }
+        for raw in remote {
+            let mut m = crate::chat::chat(raw);
+            if m.pictures.is_empty() && m.files.is_empty() {
+                continue;
+            }
+            if !by_id.contains_key(&m.id) {
+                if let Some(looks) = super::uploads::looks_of(&state, &m.id, &m.pictures) {
+                    m.pictures = looks;
+                } else if !m.pictures.is_empty() {
+                    m.pictures = super::uploads::videos_on_phone(&computer.radio, &m.pictures);
+                }
+                by_id.insert(m.id.clone(), m);
+            }
+        }
+        for id in by_id.keys() {
+            state.media_station.insert(id.clone(), station.clone());
+        }
+        let mut out: Vec<ChatMessage> = by_id.into_values().collect();
+        out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| b.seq.cmp(&a.seq)));
+        out
+    }
+
     /// He picked a found line whose agent is still on its computer: he looks at that agent, with the line and
     /// what was said around it in its chat, and [`DeskView::opening`] names the line so the chat is brought to
     /// it. False when its agent has gone or its computer is not his any more: nothing is opened, and
