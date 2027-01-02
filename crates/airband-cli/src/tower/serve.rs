@@ -283,6 +283,19 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
         });
     }
     {
+        // on a thread of its own: it must speak while everything else waits for the database
+        let app = on(app);
+        tasks.thread("what holds the database", every::DATABASE_HELD, move || {
+            if let Some(line) = app.store.held_too_long() {
+                log(line);
+            }
+        });
+    }
+    {
+        let app = on(app);
+        tasks.thread("the database's log", every::DATABASE_LOG, move || app.store.settle_log());
+    }
+    {
         let app = on(app);
         tasks.every("prune", every::PRUNE, move || {
             let app = app.clone();

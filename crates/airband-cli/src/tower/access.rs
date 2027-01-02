@@ -21,18 +21,19 @@ pub(super) struct Changing<'a> {
 /// request and every agent's report waits on it, so one held long makes them all slow.
 const HELD_LONGEST: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// When a hold of the state was taken, and where in the code.
+/// When a hold of the state or of the database was taken, and where in the code.
 struct Held {
+    what: &'static str,
     taken: std::time::Instant,
     at: &'static std::panic::Location<'static>,
 }
 
 impl Held {
-    fn now(asked: std::time::Instant, at: &'static std::panic::Location<'static>) -> Held {
-        let held = Held { taken: std::time::Instant::now(), at };
+    fn now(what: &'static str, asked: std::time::Instant, at: &'static std::panic::Location<'static>) -> Held {
+        let held = Held { what, taken: std::time::Instant::now(), at };
         let waited = held.taken - asked;
         if waited >= HELD_LONGEST {
-            log(format!("the tower's state was waited for {} ms at {}:{}", waited.as_millis(), at.file(), at.line()));
+            log(format!("{what} was waited for {} ms at {}:{}", waited.as_millis(), at.file(), at.line()));
         }
         held
     }
@@ -42,8 +43,83 @@ impl Drop for Held {
     fn drop(&mut self) {
         let kept = self.taken.elapsed();
         if kept >= HELD_LONGEST {
-            log(format!("the tower's state was held {} ms at {}:{}", kept.as_millis(), self.at.file(), self.at.line()));
+            log(format!("{} was held {} ms at {}:{}", self.what, kept.as_millis(), self.at.file(), self.at.line()));
         }
+    }
+}
+
+/// What the log calls each of the two.
+const STATE: &str = "the tower's state";
+const DATABASE: &str = "the database";
+
+/// How long the database may be held before the log names what holds it without waiting for it to be let go: well
+/// before the guard takes the tower for hung and ends it (`update::guard`), when it would never be named.
+const STUCK_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What holds the database now.
+struct Holder {
+    taken: std::time::Instant,
+    at: &'static std::panic::Location<'static>,
+    /// Said in the log as held too long.
+    said: bool,
+}
+
+/// The one connection to the database, and what holds it.
+pub(super) struct Database {
+    db: std::sync::Mutex<rusqlite::Connection>,
+    holder: std::sync::Mutex<Option<Holder>>,
+}
+
+impl Database {
+    pub(super) fn new(db: rusqlite::Connection) -> Database {
+        Database { db: std::sync::Mutex::new(db), holder: std::sync::Mutex::new(None) }
+    }
+    /// Held, to ask it something: one held long is named in the log, as is a long wait for it.
+    #[track_caller]
+    pub(super) fn held(&self) -> HeldDatabase<'_> {
+        let (at, asked) = (std::panic::Location::caller(), std::time::Instant::now());
+        let db = crate::lock::held(&self.db);
+        *crate::lock::held(&self.holder) = Some(Holder { taken: std::time::Instant::now(), at, said: false });
+        HeldDatabase { of: self, db, held: Held::now(DATABASE, asked, at) }
+    }
+    /// What holds it now, when that has lasted past [`STUCK_AFTER`] and was not said before.
+    pub(super) fn held_too_long(&self) -> Option<String> {
+        self.held_past(STUCK_AFTER)
+    }
+    fn held_past(&self, most: std::time::Duration) -> Option<String> {
+        let mut holder = crate::lock::held(&self.holder);
+        let h = holder.as_mut().filter(|h| !h.said && h.taken.elapsed() >= most)?;
+        h.said = true;
+        Some(format!("{DATABASE} has been held for {} ms and still is, at {}:{}", h.taken.elapsed().as_millis(), h.at.file(), h.at.line()))
+    }
+}
+
+/// The database, held.
+pub(super) struct HeldDatabase<'a> {
+    of: &'a Database,
+    db: std::sync::MutexGuard<'a, rusqlite::Connection>,
+    // after the connection: let go before the log is written
+    #[expect(dead_code, reason = "kept for its drop, which times the hold")]
+    held: Held,
+}
+
+impl std::ops::Deref for HeldDatabase<'_> {
+    type Target = rusqlite::Connection;
+    fn deref(&self) -> &rusqlite::Connection {
+        &self.db
+    }
+}
+
+impl std::ops::DerefMut for HeldDatabase<'_> {
+    fn deref_mut(&mut self) -> &mut rusqlite::Connection {
+        &mut self.db
+    }
+}
+
+impl Drop for HeldDatabase<'_> {
+    fn drop(&mut self) {
+        // while it is still held, so the next holder's name is never taken away
+        *crate::lock::held(&self.of.holder) = None;
     }
 }
 
@@ -110,14 +186,14 @@ impl App {
     pub(super) fn read(&self) -> Reading<'_> {
         let (at, asked) = (std::panic::Location::caller(), std::time::Instant::now());
         let inner = self.hold();
-        Reading(inner, Held::now(asked, at))
+        Reading(inner, Held::now(STATE, asked, at))
     }
     /// Change the tower's state: what changed in it is written once the hold is let go.
     #[track_caller]
     pub(super) fn change(&self) -> Changing<'_> {
         let (at, asked) = (std::panic::Location::caller(), std::time::Instant::now());
         let inner = self.hold();
-        Changing { app: self, inner, tell: false, quiet: false, kept: false, held: Held::now(asked, at) }
+        Changing { app: self, inner, tell: false, quiet: false, kept: false, held: Held::now(STATE, asked, at) }
     }
     /// The state, held. A holder that panicked part way through a change stops the whole tower (the failure
     /// hook, `serve::stop_whole_on_failure`), which is started again whole; in a test, or while that hook is
@@ -163,6 +239,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_holds_the_database_is_named_once_while_it_is_held() {
+        let db = Database::new(rusqlite::Connection::open_in_memory().unwrap());
+        let none = std::time::Duration::ZERO;
+        assert_eq!(db.held_past(none), None, "nothing holds it");
+        let held = db.held();
+        assert_eq!(db.held_too_long(), None, "a hold just taken is not long");
+        let line = line!() - 2;
+        let said = db.held_past(none).expect("named while it is still held");
+        assert!(said.contains("the database has been held") && said.ends_with(&format!("access.rs:{line}")), "{said}");
+        assert_eq!(db.held_past(none), None, "once for each hold");
+        drop(held);
+        assert_eq!(db.held_past(none), None, "and not once it is let go");
+        let _again = db.held();
+        assert!(db.held_past(none).is_some(), "the next hold is its own");
+    }
+
     use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Processes that have all ended, asked about while it is noted whether the tower's state was held then.

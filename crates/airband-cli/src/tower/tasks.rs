@@ -14,6 +14,10 @@ pub(super) mod every {
     use std::time::Duration;
     /// The settings file is looked at for a change (`airband pair` and the rest write it from other processes).
     pub(in crate::tower) const SETTINGS: Duration = super::super::settings::LOOK_EVERY;
+    /// What holds the database is looked at, to name one that holds it far too long.
+    pub(in crate::tower) const DATABASE_HELD: Duration = Duration::from_secs(1);
+    /// What was written to the database's log is copied into the database.
+    pub(in crate::tower) const DATABASE_LOG: Duration = Duration::from_secs(2);
     /// Agents that have gone are let go.
     pub(in crate::tower) const TIDY: Duration = Duration::from_secs(30);
     /// Old copies of pictures and old records go: the tower runs for weeks.

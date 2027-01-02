@@ -37,8 +37,16 @@ pub(crate) fn installed_tools(path: &std::path::Path) -> Result<Vec<String>, Str
     value.map(|s| serde_json::from_str(&s)).transpose().map(Option::unwrap_or_default).map_err(|e| e.to_string())
 }
 
+/// The most the log beside the database keeps of its size on the disk once it begins again, in bytes.
+const LOG_LARGEST: u32 = 16 * 1024 * 1024;
+/// How many pages the log may hold before writes are made to wait for the last of it to be copied
+/// ([`Store::settle_log`]), and the most that may be left for them to wait on.
+const LOG_LONG: i64 = 4096;
+
 pub(crate) struct Store {
-    db: Mutex<Connection>,
+    db: access::Database,
+    /// A connection of its own that copies the log beside the database into it ([`Store::settle_log`]).
+    settling: Mutex<Connection>,
     /// Beside the database: what could not be written to it, kept until it can be ([`Store::unwritten`]).
     spool: std::path::PathBuf,
     /// What that file held when the tower started and could not be written then either: the writer starts with it.
@@ -306,6 +314,8 @@ impl Store {
              pragma synchronous = normal;
              pragma busy_timeout = 5000;
              pragma cache_size = -16384;
+             pragma wal_autocheckpoint = 0;
+             pragma journal_size_limit = {LOG_LARGEST};
              {messages};
              create table if not exists events (n integer primary key autoincrement, at integer not null, agent text not null, harness text not null, event text not null, agent_doc text);
              create table if not exists receipts (id text primary key, at integer not null, reply text, intended text);
@@ -348,7 +358,8 @@ impl Store {
         }
         // its log and index are there now that it has been written to
         Store::private(path)?;
-        let store = Store { db: Mutex::new(db), spool: airband_io::files::beside(path, "-unwritten.json"), pending: Mutex::new(None), replays_pruned_at: std::sync::atomic::AtomicU64::new(0) };
+        let settling = Connection::open(path).and_then(|c| c.execute_batch("pragma synchronous = normal; pragma wal_autocheckpoint = 0;").map(|()| c)).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let store = Store { db: access::Database::new(db), settling: Mutex::new(settling), spool: airband_io::files::beside(path, "-unwritten.json"), pending: Mutex::new(None), replays_pruned_at: std::sync::atomic::AtomicU64::new(0) };
         store.recover();
         Ok(store)
     }
@@ -458,7 +469,7 @@ impl Store {
     /// Each table is read on its own, so one this build cannot read is set aside alone. Agents check in again
     /// by themselves, so a table of them that cannot be read starts with nobody on the radio.
     pub(super) fn load(&self, keep: usize) -> Result<(Saved, Vec<Entry>), String> {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         let saved = Saved {
             sessions: Self::kept(&db, "sessions")?,
             mail: Self::kept(&db, "queued_mail")?,
@@ -549,7 +560,7 @@ impl Store {
     /// Rows read by `sql` as chat lines, in the order it gives them. One that cannot be read is said in the log
     /// and left out.
     fn lines(&self, what: &str, sql: &str, with: &[&dyn rusqlite::ToSql]) -> Vec<Entry> {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         let Some(mut q) = Self::warn(what, db.prepare(sql)) else { return Vec::new() };
         let Some(rows) = Self::warn(what, q.query_map(with, Self::entry)) else { return Vec::new() };
         rows.filter_map(|row| row.map_err(|e| log(format!("database: a message could not be read and is left out ({e})"))).ok()).collect()
@@ -613,7 +624,7 @@ impl Store {
     /// Write what changed in the state: each kept table under its own key, and the messages, in one go. All of it
     /// is written or none of it is, and an error says so: the caller keeps the batch and tries again.
     pub(super) fn write(&self, batch: &Batch) -> rusqlite::Result<()> {
-        let mut db = crate::lock::held(&self.db);
+        let mut db = self.db.held();
         let tx = db.transaction()?;
         for (key, text) in &batch.tables {
             tx.execute(KEEP_UNDER, params![key, text])?;
@@ -634,22 +645,22 @@ impl Store {
     /// of the state: it changes rarely, and it is not something a status page should ever show. Written by the
     /// saver ([`super::saver::Keeper`]), under `push`.
     pub(super) fn push_targets(&self) -> Result<BTreeMap<String, Vec<airband_core::radio::PushTarget>>, String> {
-        Self::kept(&crate::lock::held(&self.db), "push")
+        Self::kept(&self.db.held(), "push")
     }
 
     /// The lines whose notification is on a phone, with the radios woken for each: written by the saver, under
     /// `notified`.
     pub(super) fn notified(&self) -> Result<BTreeMap<String, super::push::Woken>, String> {
-        Self::kept(&crate::lock::held(&self.db), "notified")
+        Self::kept(&self.db.held(), "notified")
     }
 
     /// The radios that have reached this tower, by their channel: written by the saver, under `reached`.
     pub(super) fn reached(&self) -> Result<std::collections::BTreeSet<String>, String> {
-        Self::kept(&crate::lock::held(&self.db), "reached")
+        Self::kept(&self.db.held(), "reached")
     }
     /// The version of the radio protocol each radio last spoke, by its channel.
     pub(super) fn spoken(&self) -> Result<std::collections::BTreeMap<String, u32>, String> {
-        Self::kept(&crate::lock::held(&self.db), "spoken")
+        Self::kept(&self.db.held(), "spoken")
     }
     /// The same, read from the database at `path` without writing to it, while the tower that keeps it may be
     /// running: for another copy of airband to check before it takes the tower's place. Nothing when there is no
@@ -681,7 +692,7 @@ impl Store {
     /// memory holds. A database that cannot say is an error: counting again from nothing would write new lines
     /// over old ones.
     pub(super) fn last_counts(&self) -> Result<(u64, u64), String> {
-        crate::lock::held(&self.db).query_row("select coalesce(max(seq), 0), coalesce(max(rev), 0) from messages", [], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64))).map_err(|e| format!("the database could not say how many messages it holds ({e})"))
+        self.db.held().query_row("select coalesce(max(seq), 0), coalesce(max(rev), 0) from messages", [], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64))).map_err(|e| format!("the database could not say how many messages it holds ({e})"))
     }
 
     /// Drop a few of the records too old to be wanted, so the file does not grow for ever: the record of raw events
@@ -695,7 +706,7 @@ impl Store {
     /// Rows are looked at from the oldest written, and a table is done at the first lot with nothing old in it: no
     /// call reads the whole of a table, which for a month of events is more than a gigabyte.
     pub(super) fn prune_some(&self, mut at: Pruning) -> Option<Pruning> {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         let held = Instant::now();
         let more = match AGED.get(at.table) {
             Some((table, kept, unit)) => {
@@ -787,7 +798,7 @@ impl Store {
             deliver.remove("token");
         }
         let redact = airband_core::redact::redact;
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         db.execute("insert into events (at, agent, harness, event, agent_doc) values (?1, ?2, ?3, ?4, ?5)", params![now_ms() as i64, raw["agent"]["id"].as_str().unwrap_or(""), raw["agent"]["harness"].as_str().unwrap_or(""), redact(&raw["event"].to_string()), redact(&about.to_string())])
             .map(|_| ())
             .map_err(|e| {
@@ -800,7 +811,7 @@ impl Store {
     /// right now and does not ask about those: a receipt found here with no answer was left by a tower that
     /// stopped part way.
     pub(super) fn begin_receipt(&self, id: &str) -> Receipt {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         let found = match db.query_row("select reply from receipts where id = ?1", params![id], |r| r.get::<_, Option<String>>(0)).optional() {
             Ok(found) => found,
             Err(e) => return Receipt::Unknown(e.to_string()),
@@ -847,14 +858,14 @@ impl Store {
     /// How something he said came and how long it took to answer, written to its receipt: kept and let go with it.
     pub(super) fn note_answered(&self, answered: &status::Answered) -> Result<(), String> {
         let text = serde_json::to_string(answered).map_err(|e| e.to_string())?;
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         db.execute("update receipts set trail = ?2 where id = ?1", params![answered.id, text]).map(drop).map_err(|e| e.to_string())
     }
 
     /// The last `n` things he said that were answered, in the order they were taken, oldest first. One whose record
     /// does not read is left out, and said in the log.
     pub(super) fn answered_lately(&self, n: usize) -> Result<VecDeque<status::Answered>, String> {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         let mut asked = db.prepare("select id, trail from receipts where trail is not null order by at desc, rowid desc limit ?1").map_err(|e| e.to_string())?;
         let rows = asked.query_map(params![n as i64], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
         let mut lately = VecDeque::new();
@@ -873,7 +884,7 @@ impl Store {
     /// error says it could not be checked: the request is not run, since it could be a second time.
     pub(super) fn first_time(&self, id: &str, now: u64, keep_ms: u64) -> Result<bool, String> {
         let cutoff = now.saturating_sub(keep_ms) as i64;
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         let first = db
             .execute(
                 "insert into replays (id, at) values (?1, ?2) on conflict (id) do update set at = excluded.at where replays.at < ?3",
@@ -891,14 +902,14 @@ impl Store {
 
     /// Verify the database connection is unlocked and answering (for `/v1/alive`).
     pub(super) fn ping(&self) -> Result<(), String> {
-        crate::lock::held(&self.db).query_row("select 1", [], |_| Ok(())).map_err(|e| e.to_string())
+        self.db.held().query_row("select 1", [], |_| Ok(())).map_err(|e| e.to_string())
     }
 
     /// The id this computer pulls from the relay under: the one kept, when it was made on this machine
     /// (`machine`, a digest of the machine's own id, [`crate::vault::machine_digest`]); else a new one, kept from
     /// then on. Two computers with one copy of the database never pull under one id.
     pub(super) fn tower_id(&self, machine: &str) -> Result<String, String> {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         let kept = db.query_row("select id, machine from tower_here where one = 1", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().map_err(|e| e.to_string())?;
         if let Some((id, _)) = kept.filter(|(_, made_on)| made_on == machine) {
             return Ok(id);
@@ -911,7 +922,7 @@ impl Store {
     /// The id of the chat this file keeps, made the first time it is asked and kept in it: said to radios in each
     /// feed (`log`), so one that holds lines of another chat (this file was made again, or replaced) starts over.
     pub(super) fn log_id(&self) -> Result<String, String> {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         let kept: Option<String> = db.query_row("select value from state where key = 'log'", [], |r| r.get(0)).optional().map_err(|e| format!("the database could not say which chat it keeps ({e})"))?;
         match kept {
             Some(id) if id.len() == 16 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) => return Ok(id),
@@ -931,7 +942,7 @@ impl Store {
     /// The agents an utterance is for, each by id with what it is called, written to its receipt before it is
     /// handed to any of them. An error says it could not be written, and then it is handed to none.
     pub(super) fn intend(&self, utterance: &str, agents: &[(String, String)]) -> Result<(), String> {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         db.execute("update receipts set intended = ?2 where id = ?1", params![utterance, serde_json::to_string(agents).unwrap()]).map(|_| ()).map_err(|e| {
             log(format!("database: writing who an utterance is for: {e}"));
             e.to_string()
@@ -941,7 +952,7 @@ impl Store {
     /// One attempt to hand his words to an agent: the line they are, the id the radio gave what he said (when it
     /// gave one), the agent by id with what it is called, and how it went.
     pub(super) fn delivery(&self, message: &str, utterance: Option<&str>, agent: &str, called: &str, outcome: &Result<(), String>) {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         Self::warn("recording a delivery", db.execute("insert into deliveries (at, message, agent, callsign, ok, error, utterance) values (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![now_ms() as i64, message, agent, called, outcome.is_ok() as i64, outcome.as_ref().err(), utterance]));
     }
 
@@ -965,44 +976,74 @@ impl Store {
 
     /// Recover a queued peer message even when it has left the in-memory feed.
     pub(super) fn peer_body(&self, line: &str) -> Option<String> {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         Self::warn("reading queued peer message", db.query_row("select full from messages where id = ?1", [line], |r| r.get(0)).optional()).flatten()
     }
 
     /// The database held, as another writer would hold it: for tests of what does not wait on it.
     #[cfg(test)]
-    pub(super) fn hold(&self) -> std::sync::MutexGuard<'_, Connection> {
-        crate::lock::held(&self.db)
+    #[track_caller]
+    pub(super) fn hold(&self) -> access::HeldDatabase<'_> {
+        self.db.held()
     }
 
     /// A value of a part of the tower that keeps its own (`peers::kept`), under `key` in the state table.
     pub(super) fn kept_value<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> Result<T, String> {
-        Self::kept(&crate::lock::held(&self.db), key)
+        Self::kept(&self.db.held(), key)
     }
 
     /// The exact text kept, for tests that carry it from one run to the next.
     #[cfg(test)]
     pub(super) fn kept_text(&self, key: &str) -> Option<String> {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         Self::warn("reading state", db.query_row("select value from state where key = ?1", params![key], |r| r.get::<_, String>(0)).optional()).flatten()
     }
 
     /// Write the serialized value under its key.
     pub(super) fn keep_text(&self, key: &str, text: &str) -> bool {
-        Self::warn("writing state", crate::lock::held(&self.db).execute(KEEP_UNDER, params![key, text])).is_some()
+        Self::warn("writing state", self.db.held().execute(KEEP_UNDER, params![key, text])).is_some()
     }
 
     /// The database, for a part of the tower that keeps tables of its own (`schedules`): held only for one
     /// statement or two, off the runtime's threads (`App::db`).
-    pub(super) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
-        crate::lock::held(&self.db)
+    #[track_caller]
+    pub(super) fn conn(&self) -> access::HeldDatabase<'_> {
+        self.db.held()
     }
 
-    /// Counts, for `airband status`.
+    /// Copy what the log beside the database holds into the database itself. SQLite does this as part of a write
+    /// that finds the log long, and one write then holds the database for as long as all of it takes: seconds,
+    /// or most of a minute on a busy computer, when a reader had kept it from being done for a while. Done here on
+    /// a connection of its own, whose work neither a write nor a read waits on.
+    ///
+    /// The log begins again from its start at the first write that finds all of it copied. One that is written to
+    /// without a pause never is: past [`LOG_LONG`] pages the last few are copied with writes held back.
+    pub(super) fn settle_log(&self) {
+        let copied = |settling: &Connection| {
+            let pages = settling.query_row("pragma wal_checkpoint(passive)", [], |r| Ok((r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)));
+            Self::warn("copying the log into the database", pages)
+        };
+        let settling = crate::lock::held(&self.settling);
+        let Some((pages, done)) = copied(&settling) else { return };
+        if pages > LOG_LONG && done < pages && pages - done <= LOG_LONG {
+            let _writes_wait = self.db.held();
+            copied(&settling);
+        }
+    }
+
+    /// What has held the database longer than it ever should, said once for each hold: for the log, while it is
+    /// still held. A hold that never ends is otherwise never named, since the tower is ended before it is let go.
+    pub(super) fn held_too_long(&self) -> Option<String> {
+        self.db.held_too_long()
+    }
+
+    /// Counts, for `airband status`. The raw events are more than a million rows on a computer with many agents,
+    /// and counting them reads every page of the file with the database held: they are numbered in order and go
+    /// from the oldest, so how many there are is told by the first and the last.
     pub(super) fn counts(&self) -> Option<(u64, u64)> {
-        let db = crate::lock::held(&self.db);
+        let db = self.db.held();
         let n = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).ok().map(|n| n as u64);
-        Some((n("select count(*) from messages")?, n("select count(*) from events")?))
+        Some((n("select count(*) from messages")?, n("select coalesce((select max(n) from events) - (select min(n) from events) + 1, 0)")?))
     }
 }
 
@@ -1094,7 +1135,7 @@ mod tests {
         let (s, path) = store("whole");
         s.put_messages(&[Entry { seq: 1, id: "a".into(), short: Some("Done.".into()), whole: true, ..Entry::default() }]);
         assert!(s.load(10).unwrap().1[0].whole);
-        crate::lock::held(&s.db).execute_batch("alter table messages drop column whole").unwrap();
+        s.db.held().execute_batch("alter table messages drop column whole").unwrap();
         drop(s);
         let again = Store::open(&path).unwrap();
         let lines = again.load(10).unwrap().1;
@@ -1178,6 +1219,49 @@ mod tests {
         for (table, ..) in AGED {
             assert_eq!(left(&s, table), 3, "{table}");
         }
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// One small write copied everything a reader had kept in the log, with the database held all that time.
+    #[test]
+    fn a_long_log_is_copied_apart_from_any_write() {
+        let (s, path) = store("long-log");
+        let log_size = || std::fs::metadata(airband_io::files::beside(&path, "-wal")).unwrap().len();
+        let reader = Connection::open(&path).unwrap();
+        reader.execute_batch("begin; select count(*) from state;").unwrap();
+        // each in other words: a page written as it already is goes in no log
+        for letter in 'a'..='l' {
+            assert!(s.keep_text("big", &letter.to_string().repeat(3_000_000)));
+        }
+        let long = log_size();
+        assert!(long > 2 * u64::from(LOG_LARGEST), "the log is long: {long}");
+        reader.execute_batch("commit").unwrap();
+        // a write leaves the log as it is
+        assert!(s.keep_text("small", "1"));
+        assert!(log_size() >= long);
+        // and it is copied while the database is held by someone else
+        let held = s.hold();
+        s.settling.lock().unwrap().query_row("pragma wal_checkpoint(passive)", [], |r| {
+            assert_eq!(r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, "all of it");
+            Ok(())
+        }).unwrap();
+        drop(held);
+        s.settle_log();
+        assert!(s.keep_text("small", "2"));
+        assert!(log_size() <= u64::from(LOG_LARGEST), "the next write begins it again");
+        assert_eq!(s.hold().query_row("select value from state where key = 'small'", [], |r| r.get::<_, String>(0)).unwrap(), "2");
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Told without reading them all, which took seconds on a computer with a million of them.
+    #[test]
+    fn the_events_are_counted_by_their_numbers() {
+        let (s, path) = store("counts");
+        assert_eq!(s.counts(), Some((0, 0)), "none yet");
+        aged_rows(&s, 250, 3);
+        assert_eq!(s.counts(), Some((0, 253)));
+        s.prune();
+        assert_eq!(s.counts(), Some((0, 3)), "the oldest went");
         let _ = std::fs::remove_file(path);
     }
 
@@ -1377,10 +1461,10 @@ mod tests {
         let (s, _) = store("log-id");
         let again = s.log_id().unwrap();
         assert_ne!(again, id, "a chat made again is another chat");
-        crate::lock::held(&s.db).execute("update state set value = 'damaged' where key = 'log'", []).unwrap();
+        s.db.held().execute("update state set value = 'damaged' where key = 'log'", []).unwrap();
         let fresh = s.log_id().unwrap();
         assert!(fresh.len() == 16 && fresh != again, "a damaged id is another chat: {fresh}");
-        let aside: String = crate::lock::held(&s.db).query_row("select value from state where key = 'log.unreadable'", [], |r| r.get(0)).unwrap();
+        let aside: String = s.db.held().query_row("select value from state where key = 'log.unreadable'", [], |r| r.get(0)).unwrap();
         assert_eq!(aside, "damaged", "and what was there is kept, never written over");
         assert_eq!(s.log_id().unwrap(), fresh);
         let _ = std::fs::remove_file(path);
@@ -1491,7 +1575,7 @@ mod tests {
         let (s, path) = store("events");
         let key = format!("ghp_{}", "a".repeat(36));
         s.event(&json!({ "schema": "airband.agent/1", "agent": { "id": "a", "harness": "new-thing", "title": format!("use {key}"), "deliver": { "kind": "socket", "path": "/s", "token": "secret" } }, "event": { "type": "molting", "depth": 3 } })).unwrap();
-        let (event, about): (String, String) = crate::lock::held(&s.db).query_row("select event, agent_doc from events", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (event, about): (String, String) = s.db.held().query_row("select event, agent_doc from events", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&event).unwrap(), json!({ "type": "molting", "depth": 3 }));
         assert!(about.contains("/s") && !about.contains("secret"));
         assert!(about.contains("use ghp_") && !about.contains(&key), "{about}");
@@ -1501,7 +1585,7 @@ mod tests {
     #[test]
     fn an_event_that_cannot_be_written_down_says_so() {
         let (s, path) = store("events-unwritten");
-        crate::lock::held(&s.db).execute("drop table events", []).unwrap();
+        s.db.held().execute("drop table events", []).unwrap();
         assert!(s.event(&json!({ "agent": { "id": "a" }, "event": { "type": "stop" } })).is_err());
         let _ = std::fs::remove_file(path);
     }
@@ -1509,9 +1593,9 @@ mod tests {
     #[test]
     fn where_phones_are_woken_that_cannot_be_read_is_set_aside_and_not_written_over() {
         let (s, path) = store("push-unreadable");
-        crate::lock::held(&s.db).execute("insert into state (key, value) values ('push', 'not json')", []).unwrap();
+        s.db.held().execute("insert into state (key, value) values ('push', 'not json')", []).unwrap();
         assert_eq!(s.push_targets().unwrap().len(), 0);
-        let aside: String = crate::lock::held(&s.db).query_row("select value from state where key = 'push.unreadable'", [], |r| r.get(0)).unwrap();
+        let aside: String = s.db.held().query_row("select value from state where key = 'push.unreadable'", [], |r| r.get(0)).unwrap();
         assert_eq!(aside, "not json");
         let _ = std::fs::remove_file(path);
     }
@@ -1596,7 +1680,7 @@ mod tests {
         assert_eq!(again.held[0].mode.as_deref(), Some("bypassPermissions"));
         assert_eq!(again.held[0].extra.get("collaboration_mode").map(String::as_str), Some("plan"));
         assert_eq!(again.held[0].extra.get("speed").map(String::as_str), Some("fast"));
-        let aside: i64 = crate::lock::held(&s.db).query_row("select count(*) from state where key like '%.unreadable'", [], |r| r.get(0)).unwrap();
+        let aside: i64 = s.db.held().query_row("select count(*) from state where key like '%.unreadable'", [], |r| r.get(0)).unwrap();
         assert_eq!(aside, 0, "nothing this build wrote is set aside as unreadable");
         let _ = std::fs::remove_file(path);
     }
@@ -1608,7 +1692,7 @@ mod tests {
         let (saved, _) = s.load(10).unwrap();
         assert!(saved.teams.is_empty(), "the unreadable table starts empty");
         assert_eq!(saved.tools, ["some-tool"], "the others are read");
-        let aside: String = crate::lock::held(&s.db).query_row("select value from state where key = 'teams.unreadable'", [], |r| r.get(0)).unwrap();
+        let aside: String = s.db.held().query_row("select value from state where key = 'teams.unreadable'", [], |r| r.get(0)).unwrap();
         assert_eq!(aside, "not json");
         let _ = std::fs::remove_file(path);
     }
@@ -1617,7 +1701,7 @@ mod tests {
     fn an_answer_kept_that_cannot_be_read_is_said_without_the_readers_words() {
         let (s, path) = store("receipt-unread");
         assert!(matches!(s.begin_receipt("u5"), Receipt::Begun));
-        crate::lock::held(&s.db).execute("update receipts set reply = 'not json' where id = 'u5'", []).unwrap();
+        s.db.held().execute("update receipts set reply = 'not json' where id = 'u5'", []).unwrap();
         let Receipt::Done(reply) = s.begin_receipt("u5") else { panic!("an answered one is never answered again") };
         assert_eq!(reply.say, "This was already answered; the answer could not be read.");
         let _ = std::fs::remove_file(path);
@@ -1628,7 +1712,7 @@ mod tests {
         let (s, path) = store("receipt-unknown");
         assert!(matches!(s.begin_receipt("u4"), Receipt::Begun));
         // the tower stopped part way, and who the words reached cannot be read now
-        crate::lock::held(&s.db).execute("drop table deliveries", []).unwrap();
+        s.db.held().execute("drop table deliveries", []).unwrap();
         assert!(matches!(s.begin_receipt("u4"), Receipt::Unknown(_)), "never taken as not yet delivered");
         let _ = std::fs::remove_file(path);
     }
@@ -1637,8 +1721,8 @@ mod tests {
     fn a_message_row_that_cannot_be_read_is_left_out_and_the_rest_are_read() {
         let (s, path) = store("bad-row");
         s.put_messages(&[Entry { seq: 1, id: "a".into(), ..Entry::default() }, Entry { seq: 2, id: "b".into(), ..Entry::default() }]);
-        crate::lock::held(&s.db).execute("update messages set at = 'not a number' where seq = 1", []).unwrap();
-        crate::lock::held(&s.db).execute("update messages set options = 'not json' where seq = 2", []).unwrap();
+        s.db.held().execute("update messages set at = 'not a number' where seq = 1", []).unwrap();
+        s.db.held().execute("update messages set options = 'not json' where seq = 2", []).unwrap();
         let (_, kept) = s.load(10).unwrap();
         assert_eq!(kept.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["b"]);
         let _ = std::fs::remove_file(path);
@@ -1647,7 +1731,7 @@ mod tests {
     #[test]
     fn a_database_that_cannot_count_its_messages_stops_the_start() {
         let (s, path) = store("counts");
-        crate::lock::held(&s.db).execute("drop table messages", []).unwrap();
+        s.db.held().execute("drop table messages", []).unwrap();
         assert!(s.last_counts().is_err());
         let _ = std::fs::remove_file(path);
     }
@@ -1662,7 +1746,7 @@ mod tests {
         }
         let s = Store::open(&path).unwrap();
         assert_eq!(s.load(10).unwrap().0.tools, ["kept"]);
-        let stamped: i64 = crate::lock::held(&s.db).query_row("pragma user_version", [], |r| r.get(0)).unwrap();
+        let stamped: i64 = s.db.held().query_row("pragma user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(stamped, i64::from(DATABASE.newest));
         drop(s);
         // a newer build's: not opened, and nothing in it changes
