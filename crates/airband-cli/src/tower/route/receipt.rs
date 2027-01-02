@@ -245,6 +245,9 @@ mod tests {
         assert_eq!(answering.take("u1"), Taking::Again { first_time: true });
         assert_eq!(answering.take("u1"), Taking::Again { first_time: false });
         assert_eq!(answering.take("u1"), Taking::Again { first_time: false });
+        // one that never ends stops holding an update back, and is still not answered twice
+        assert_eq!((answering.taken_within(std::time::Duration::from_secs(600)), answering.taken_within(std::time::Duration::ZERO)), (1, 0));
+        assert_eq!(answering.len(), 1);
         answering.done("u1");
         assert_eq!(answering.take("u1"), Taking::First);
         assert_eq!(answering.take("u1"), Taking::Again { first_time: true });

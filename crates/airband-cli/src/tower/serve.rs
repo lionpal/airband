@@ -288,7 +288,7 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
             let app = app.clone();
             async move {
                 tokio::task::spawn_blocking(pictures::prune).await.ok();
-                app.db(|store| store.prune()).await;
+                prune_records(&app).await;
             }
         });
     }
@@ -306,6 +306,23 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     tasks.run("the icon badge brought down", push::badge_drops(on(app)));
     updates::start(app);
     log(format!("running: {}", tasks.names().join(", ")));
+}
+
+/// Drop the old records from the database, a few at a time: whatever else wants the database gets it in between.
+async fn prune_records(app: &App) {
+    let began = std::time::Instant::now();
+    let mut at = store::Pruning::from(super::now_ms());
+    loop {
+        let so_far = at.clone();
+        match app.db(move |store| store.prune_some(so_far)).await {
+            Some(next) => at = next,
+            None => break,
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    if at.dropped > 0 || at.longest > Duration::from_millis(250) {
+        log(format!("database: dropped {} old records in {} ms, holding it for {} ms at most", at.dropped, began.elapsed().as_millis(), at.longest.as_millis()));
+    }
 }
 
 /// Has the computer started since the tower last wrote its state at `db`? Then every process it knew of ended

@@ -177,7 +177,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(120);
 /// rule: no tool says whether that work is still running.
 const STILL_ITS_OWN_WORK_MS: u64 = 20 * 60 * 1000;
 /// What the tower keeps of what has happened goes after this long: the records of raw events, deliveries and
-/// what he said (`Store::prune`), the copies of pictures, and what it knows of an address nothing has named since.
+/// what he said (`Store::prune_some`), the copies of pictures, and what it knows of an address nothing has named since.
 const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 3600);
 /// How long what an agent is doing right now may be, in characters: up to about eight lines in the panel of what
 /// his agents are doing, where a step is read whole. A holder cuts its agent's steps to it before they are sent,

@@ -167,7 +167,7 @@ fn busy(app: &App, waited: u64) -> Option<rules::Busy> {
     let inner = app.read();
     let open = inner.open_ids();
     let agents: Vec<(String, airband_core::radio::AgentState)> = inner.sessions.iter().map(|s| (s.callsign.text(), inner.state_of(s, &open))).collect();
-    rules::busy(&agents, inner.connected(), inner.answering.len(), waited)
+    rules::busy(&agents, inner.connected(), inner.answering.taken_within(Duration::from_secs(rules::ANSWERING_WAIT_MOST)), waited)
 }
 
 fn random() -> u64 {

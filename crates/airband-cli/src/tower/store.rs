@@ -100,8 +100,45 @@ impl Handed {
     }
 }
 
-/// How many of the newest messages the database keeps (`Store::prune`).
+/// How many of the newest messages the database keeps (`Store::prune_some`).
 const MESSAGES_KEPT: u32 = 5000;
+
+/// The tables whose rows go by age: each with how long a row is kept, and how many milliseconds its `at` counts in.
+const AGED: [(&str, Duration, i64); 6] = [
+    ("bus", Duration::from_secs(airband_core::engine::EVENTS_KEPT_SECS), 1000),
+    ("deliveries", KEPT_FOR, 1),
+    ("receipts", KEPT_FOR, 1),
+    ("runs", KEPT_FOR, 1),
+    ("questions", KEPT_FOR, 1),
+    ("events", KEPT_FOR, 1),
+];
+/// How many rows are looked at with the database held once, at most, and about how long it is held.
+const PRUNE_LOT: u32 = 100;
+const PRUNE_HOLD: Duration = Duration::from_millis(25);
+/// How many rows of one table are looked at in one round: what is left waits for the next hour's.
+const PRUNE_MOST: usize = 50_000;
+
+/// How far dropping old records has come ([`Store::prune_some`]).
+#[derive(Debug, Clone)]
+pub(super) struct Pruning {
+    /// When the round began, in milliseconds since 1970: what is too old is too old by this.
+    now: u64,
+    /// Which of [`AGED`] is being looked through; the messages after them.
+    table: usize,
+    /// The last of its rows that was looked at, and how many have been.
+    after: i64,
+    looked: usize,
+    pub(super) dropped: u64,
+    /// The longest the database was held at once.
+    pub(super) longest: Duration,
+}
+
+impl Pruning {
+    /// From the start, at `now` in milliseconds since 1970.
+    pub(super) fn from(now: u64) -> Pruning {
+        Pruning { now, table: 0, after: i64::MIN, looked: 0, dropped: 0, longest: Duration::ZERO }
+    }
+}
 
 /// A value kept under its key in the state table, in place of what was there.
 const KEEP_UNDER: &str = "insert into state (key, value) values (?1, ?2) on conflict (key) do update set value = excluded.value";
@@ -647,21 +684,72 @@ impl Store {
         crate::lock::held(&self.db).query_row("select coalesce(max(seq), 0), coalesce(max(rev), 0) from messages", [], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64))).map_err(|e| format!("the database could not say how many messages it holds ({e})"))
     }
 
-    /// Drop what is too old to be wanted, so the file does not grow for ever: the record of raw events and of
-    /// deliveries after a month, the ids of what he said after a month (the relay holds a message for a week at
-    /// most, so none can come again later than that), and all but the newest [`MESSAGES_KEPT`] messages.
-    pub(super) fn prune(&self) {
-        let before = now_ms().saturating_sub(KEPT_FOR.as_millis() as u64) as i64;
+    /// Drop a few of the records too old to be wanted, so the file does not grow for ever: the record of raw events
+    /// and of deliveries after a month, the ids of what he said after a month (the relay holds a message for a week
+    /// at most, so none can come again later than that), the agents' own events after three days, and all but the
+    /// newest [`MESSAGES_KEPT`] messages.
+    ///
+    /// Everything the tower does waits while the database is held, so one call holds it for about [`PRUNE_HOLD`]
+    /// and gives back where it came to; the caller lets others in before the next. Nothing when all of it is done.
+    ///
+    /// Rows are looked at from the oldest written, and a table is done at the first lot with nothing old in it: no
+    /// call reads the whole of a table, which for a month of events is more than a gigabyte.
+    pub(super) fn prune_some(&self, mut at: Pruning) -> Option<Pruning> {
         let db = crate::lock::held(&self.db);
-        for table in ["events", "deliveries", "receipts", "runs", "questions"] {
-            Self::warn("dropping old records", db.execute(&format!("delete from {table} where at < ?1"), params![before]));
+        let held = Instant::now();
+        let more = match AGED.get(at.table) {
+            Some((table, kept, unit)) => {
+                let before = at.now.saturating_sub(kept.as_millis() as u64) as i64 / unit;
+                Self::drop_aged(&db, table, before, &mut at, held)
+            }
+            None if at.table == AGED.len() => Self::drop_messages(&db, &mut at),
+            None => return None,
+        };
+        let more = Self::warn("dropping old records", more).unwrap_or(false);
+        at.longest = at.longest.max(held.elapsed());
+        if !more || at.looked >= PRUNE_MOST {
+            at = Pruning { table: at.table + 1, after: i64::MIN, looked: 0, ..at };
         }
-        let events_before = (now_ms() / 1000).saturating_sub(airband_core::engine::EVENTS_KEPT_SECS) as i64;
-        Self::warn("dropping old events", db.execute("delete from bus where at < ?1", params![events_before]));
+        Some(at)
+    }
+
+    /// The next of `table`'s rows from before `before`, dropped. Whether there may be more of them.
+    fn drop_aged(db: &Connection, table: &str, before: i64, at: &mut Pruning, held: Instant) -> rusqlite::Result<bool> {
+        let rows: Vec<(i64, i64)> = db.prepare(&format!("select rowid, at from {table} where rowid > ?1 order by rowid limit {PRUNE_LOT}"))?.query_map(params![at.after], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        if !rows.iter().any(|(_, when)| *when < before) {
+            return Ok(false);
+        }
+        let tx = db.unchecked_transaction()?;
+        {
+            let mut drop_one = tx.prepare(&format!("delete from {table} where rowid = ?1"))?;
+            for (row, when) in rows {
+                if when < before {
+                    at.dropped += drop_one.execute(params![row])? as u64;
+                }
+                at.after = row;
+                at.looked += 1;
+                if held.elapsed() >= PRUNE_HOLD {
+                    break;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// The next of the messages past the newest [`MESSAGES_KEPT`], dropped, but for those something still waits on:
+    /// asked again for each lot, since a line can begin or cease to be waited on between two.
+    fn drop_messages(db: &Connection, at: &mut Pruning) -> rusqlite::Result<bool> {
+        let lot: Vec<i64> = db
+            .prepare(&format!("select seq from messages where seq > ?1 and seq <= (select max(seq) from messages) - {MESSAGES_KEPT} order by seq limit {PRUNE_LOT}"))?
+            .query_map(params![at.after], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let Some(last) = lot.last().copied() else { return Ok(false) };
         // The chat is the only copy of a waiting peer message's body. A queued phone line keeps
         // its words separately but needs the chat row for status and cancellation. Protect only
         // IDs still held by a session, parked for restart, or waiting for the tool's receipt.
-        Self::warn("dropping old messages", db.execute(&format!("delete from messages where seq <= (select max(seq) from messages) - {MESSAGES_KEPT}
+        at.dropped += db.execute(
+            "delete from messages where seq > ?1 and seq <= ?2
             and id not in (
                 select json_extract(q.value, '$[0]') from state s, json_each(s.value) a, json_each(a.value, '$.queue') q
                 where s.key = 'sessions' and json_valid(s.value) and q.type = 'array' and json_type(q.value, '$[0]') = 'text'
@@ -672,7 +760,21 @@ impl Store {
                 union select json_extract(p.value, '$.line') from state s, json_each(s.value, '$.waiting') p
                 where s.key = 'peer_tasks' and json_valid(s.value) and json_extract(p.value, '$.line') is not null
                 union select json_extract(p.value, '$.line') from state s, json_each(s.value, '$.awaiting') p
-                where s.key = 'peer_tasks' and json_valid(s.value) and json_extract(p.value, '$.line') is not null)"), []));
+                where s.key = 'peer_tasks' and json_valid(s.value) and json_extract(p.value, '$.line') is not null)",
+            params![at.after, last],
+        )? as u64;
+        at.after = last;
+        at.looked += lot.len();
+        Ok(true)
+    }
+
+    /// All of it at once, for a test.
+    #[cfg(test)]
+    pub(super) fn prune(&self) {
+        let mut at = Some(Pruning::from(now_ms()));
+        while let Some(next) = at {
+            at = self.prune_some(next);
+        }
     }
 
     /// The record of what an agent's harness reported, as it arrived: the event and what the agent said of
@@ -1038,6 +1140,77 @@ mod tests {
         s.prune();
         assert_eq!(loaded(), [10000]);
         drop(s);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Rows from a month ago and from now in every table that goes by age, and how many of each are left.
+    fn aged_rows(s: &Store, old: i64, new: i64) {
+        let now = now_ms() as i64;
+        let long_ago = now - KEPT_FOR.as_millis() as i64 - 60_000;
+        let db = s.hold();
+        for (count, at) in [(old, long_ago), (new, now)] {
+            for i in 0..count {
+                db.execute("insert into events (at, agent, harness, event) values (?1, 'a', 'h', '{}')", params![at]).unwrap();
+                db.execute("insert into deliveries (at, message, callsign, ok) values (?1, 'm', 'c', 1)", params![at]).unwrap();
+                db.execute("insert into receipts (id, at) values (?1, ?2)", params![format!("r{at}-{i}"), at]).unwrap();
+                db.execute("insert into runs (id, schedule, at, doc) values (?1, 's', ?2, '{}')", params![format!("r{at}-{i}"), at]).unwrap();
+                db.execute("insert into questions (id, at, doc) values (?1, ?2, '{}')", params![format!("r{at}-{i}"), at]).unwrap();
+                db.execute("insert into bus (id, topic, text, src, at) values (?1, 't', 'x', 's', ?2)", params![format!("r{at}-{i}"), at / 1000]).unwrap();
+            }
+        }
+    }
+    fn left(s: &Store, table: &str) -> i64 {
+        s.hold().query_row(&format!("select count(*) from {table}"), [], |r| r.get(0)).unwrap()
+    }
+
+    /// A month of events was dropped in one go with the database held: nothing on the computer or the phone was
+    /// answered for as long as that took.
+    #[test]
+    fn old_records_go_a_few_at_a_time_and_new_ones_stay() {
+        let (s, path) = store("prune-lots");
+        aged_rows(&s, 250, 3);
+        let (mut at, mut before) = (Pruning::from(now_ms()), 0);
+        while let Some(next) = s.prune_some(at.clone()) {
+            assert!(next.dropped - before <= PRUNE_LOT as u64, "no more than one lot with the database held");
+            (before, at) = (next.dropped, next);
+        }
+        assert_eq!(at.dropped, 250 * AGED.len() as u64);
+        for (table, ..) in AGED {
+            assert_eq!(left(&s, table), 3, "{table}");
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The agents' own events are kept for days, not a month.
+    #[test]
+    fn an_agents_events_go_after_their_own_time() {
+        let (s, path) = store("prune-bus");
+        let now = now_ms() / 1000;
+        for (id, ago) in [("four-days", 4 * 24 * 3600), ("two-days", 2 * 24 * 3600)] {
+            s.hold().execute("insert into bus (id, topic, text, src, at) values (?1, 't', 'x', 's', ?2)", params![id, (now - ago) as i64]).unwrap();
+        }
+        s.prune();
+        assert_eq!(s.hold().query_row("select group_concat(id) from bus", [], |r| r.get::<_, String>(0)).unwrap(), "two-days");
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// An old message that comes to be waited on while the round is under way is kept, and one that stops being
+    /// waited on goes.
+    #[test]
+    fn what_is_waited_on_is_asked_again_for_each_lot() {
+        let (s, path) = store("prune-waited");
+        let mut lines: Vec<_> = (1..=250).map(|seq| Entry { seq, id: format!("q{seq}"), ..Entry::default() }).collect();
+        lines.push(Entry { seq: 10000, id: "new".into(), ..Entry::default() });
+        s.put_messages(&lines);
+        let mut at = Pruning::from(now_ms());
+        while left(&s, "messages") == 251 {
+            at = s.prune_some(at).unwrap();
+        }
+        s.hold().execute(KEEP_UNDER, params!["sessions", r#"[{"queue":[["q240","one"]]}]"#]).unwrap();
+        while let Some(next) = s.prune_some(at.clone()) {
+            at = next;
+        }
+        assert_eq!(s.hold().query_row("select group_concat(id) from (select id from messages order by seq)", [], |r| r.get::<_, String>(0)).unwrap(), "q240,new");
         let _ = std::fs::remove_file(path);
     }
 

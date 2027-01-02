@@ -168,10 +168,17 @@ pub(super) struct Offering {
 }
 
 /// Something he said that has been answered, by the id it came with, and the answer: written to its receipt.
-/// What he said that the tower is working out an answer to right now, by id, and whether it was asked after
-/// again meanwhile: a radio that asks again every moment is said in the log once, not each time.
+/// What he said that the tower is working out an answer to right now, by id.
 #[derive(Debug, Default)]
-pub(in crate::tower) struct Answering(HashMap<String, bool>);
+pub(in crate::tower) struct Answering(HashMap<String, BeingAnswered>);
+
+/// One of them: when it was taken, and whether it was asked after again meanwhile (a radio that asks again every
+/// moment is said in the log once, not each time).
+#[derive(Debug)]
+struct BeingAnswered {
+    since: Instant,
+    asked_after: bool,
+}
 
 /// What came of taking an id to answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,10 +194,10 @@ impl Answering {
     pub(in crate::tower) fn take(&mut self, id: &str) -> Taking {
         match self.0.get_mut(id) {
             None => {
-                self.0.insert(id.to_string(), false);
+                self.0.insert(id.to_string(), BeingAnswered { since: Instant::now(), asked_after: false });
                 Taking::First
             }
-            Some(asked_after) => Taking::Again { first_time: !std::mem::replace(asked_after, true) },
+            Some(one) => Taking::Again { first_time: !std::mem::replace(&mut one.asked_after, true) },
         }
     }
     /// It is no longer being answered.
@@ -203,6 +210,10 @@ impl Answering {
     }
     pub(in crate::tower) fn len(&self) -> usize {
         self.0.len()
+    }
+    /// How many were taken less than `within` ago.
+    pub(in crate::tower) fn taken_within(&self, within: Duration) -> usize {
+        self.0.values().filter(|one| one.since.elapsed() < within).count()
     }
 }
 

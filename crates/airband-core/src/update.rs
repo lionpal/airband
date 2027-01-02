@@ -384,6 +384,10 @@ pub const CALL_WAIT_MOST: u64 = 10 * 60;
 pub const ASKING_WAIT_MOST: u64 = 10 * 60;
 pub const WORKING_WAIT_MOST: u64 = 10 * 60;
 
+/// How long one thing he said may be worked out and still hold a release back. An answer takes seconds; one still
+/// open after this is stuck, and would otherwise keep the computer on its old version for as long as it runs.
+pub const ANSWERING_WAIT_MOST: u64 = 10 * 60;
+
 /// What keeps a tower from restarting now: an agent working or waiting on his answer, or him on a call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Busy {
@@ -405,7 +409,8 @@ impl std::fmt::Display for Busy {
 }
 
 /// The first thing that keeps the tower from restarting, if any: each agent by its name and state, whether a radio
-/// is on a call, how many things he said are being worked out, and how long the release has waited, in seconds (a
+/// is on a call, how many things he said are being worked out (none that has been for longer than
+/// [`ANSWERING_WAIT_MOST`]), and how long the release has waited, in seconds (a
 /// call holds it back for [`CALL_WAIT_MOST`] at most, an agent waiting on his answer for [`ASKING_WAIT_MOST`], and
 /// one at work for [`WORKING_WAIT_MOST`]).
 pub fn busy(agents: &[(String, crate::radio::AgentState)], on_call: bool, answering: usize, waited: u64) -> Option<Busy> {
